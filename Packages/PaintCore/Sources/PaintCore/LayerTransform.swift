@@ -100,6 +100,13 @@ public struct LayerTransform: Hashable, Sendable {
             height: whole((centreY + reachY).rounded(.up)) - top)
     }
 
+    /// The scaling and turning, without the position.
+    var linear: CGAffineTransform {
+        let (sin, cos) = sineAndCosine
+        return CGAffineTransform(
+            a: scaleX * cos, b: scaleX * sin, c: -scaleY * sin, d: scaleY * cos, tx: 0, ty: 0)
+    }
+
     /// Where a position on a layer of the given size is on the canvas.
     func canvasPoint(at point: CGPoint, size: PixelSize) -> CGPoint {
         let (sin, cos) = sineAndCosine

@@ -49,8 +49,9 @@ Everything must build and test with the Command Line Tools alone (Swift 6.4, mac
 
 ### Engine
 - Undo compares the document before and after each step, so tools don't record anything. A drag is one step. History is limited by memory, not by a number of steps.
-- Every layer is a raster layer for now, but keep room for other kinds without changing undo or the file format.
-- In the app, every layer's pixels cover at least the whole canvas, so tools can draw anywhere on any layer.
+- Layers hold pixels or text. A text layer is drawn again from its text whenever it is scaled or turned, so it stays sharp. Its pixels only cover the text, and tools can't draw on it.
+- Image-wide changes keep text editable. Merging and flattening turn it into pixels.
+- In the app, every pixel layer covers at least the whole canvas, so tools can draw anywhere on any layer.
 - Windows use 8-bit sRGB, like the images. Deeper formats made drawing much slower.
 - Core Graphics' soft light, dodge and burn differ from the W3C formulas, so layered files can look slightly different in other apps. This is accepted.
 

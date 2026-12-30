@@ -96,6 +96,7 @@ struct DocumentEdit: Sendable {
             case .keep: total
             case .patch(let patch): total + patch.byteCount
             case .replace(.raster(let bitmap)): total + bitmap.byteCount
+            case .replace(.text(let rendered)): total + rendered.bitmap.byteCount
             }
         }
     }
@@ -107,6 +108,9 @@ struct DocumentEdit: Sendable {
             guard before.size == after.size else { return (.replace(new.content), after.bounds) }
             guard let patch = BitmapPatch(from: before, to: after) else { return (.keep, nil) }
             return (.patch(patch), patch.bounds)
+        default:
+            if old.content == new.content { return (.keep, nil) }
+            return (.replace(new.content), PixelRect(new.bitmap.size))
         }
     }
 }

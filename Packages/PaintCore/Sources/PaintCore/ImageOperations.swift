@@ -15,20 +15,21 @@ public enum Turn: CaseIterable, Sendable {
 }
 
 /// Changes to the whole image. They include hidden and locked layers, because the layers
-/// have to keep fitting together.
+/// have to keep fitting together. Text stays editable.
 extension PaintDocument {
     /// Changes the size of the canvas without scaling anything. `offset` is where the old
     /// canvas's top-left corner ends up. Pixels that are left outside are kept in their
-    /// layers. New space is transparent, or filled on the lowest layer.
+    /// layers. New space is transparent, or filled on the lowest layer that isn't text.
     public mutating func resizeCanvas(
         to newSize: PixelSize, offset: PixelPoint = PixelPoint(x: 0, y: 0), fill: Pixel = .clear
     ) {
+        let filled = layers.firstIndex { $0.text == nil }
         let old = PixelRect(x: offset.x, y: offset.y, width: size.width, height: size.height)
         replace(size: newSize) { index, layer in
             var layer = layer
             layer.transform = layer.transform.moved(x: Double(offset.x), y: Double(offset.y))
             layer = layer.covering(newSize)
-            guard index == 0, fill != .clear else { return layer }
+            guard index == filled, fill != .clear else { return layer }
 
             // Behind the layer's own pixels, and not where the old canvas was.
             let origin = layer.canvasBounds
@@ -52,6 +53,9 @@ extension PaintDocument {
         guard !area.isEmpty, area != bounds else { return false }
         let newSize = PixelSize(width: area.width, height: area.height)
         replace(size: newSize) { _, layer in
+            if layer.text != nil {
+                return layer.transformingText(CGAffineTransform(translationX: -CGFloat(area.x), y: -CGFloat(area.y)))
+            }
             var pixels = Bitmap(size: newSize)
             pixels.stamp(layer.bitmap, with: layer.transform.moved(x: -Double(area.x), y: -Double(area.y)))
             var layer = layer
@@ -69,6 +73,9 @@ extension PaintDocument {
         let scaleY = Double(newSize.height) / Double(size.height)
         let oldSize = size
         replace(size: newSize) { _, layer in
+            if layer.text != nil {
+                return layer.transformingText(CGAffineTransform(scaleX: scaleX, y: scaleY))
+            }
             var layer = layer.covering(oldSize)
             let area = layer.canvasBounds
             let width = Double(area.width), height = Double(area.height)
@@ -85,6 +92,16 @@ extension PaintDocument {
         let old = size
         let newSize = turn.isQuarter ? PixelSize(width: old.height, height: old.width) : old
         replace(size: newSize) { _, layer in
+            if layer.text != nil {
+                let width = CGFloat(old.width), height = CGFloat(old.height)
+                let change = switch turn {
+                case .flipHorizontal: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: width, ty: 0)
+                case .flipVertical: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: height)
+                case .right: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: height, ty: 0)
+                case .left: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: width)
+                }
+                return layer.transformingText(change)
+            }
             var layer = layer.covering(old)
             let area = layer.canvasBounds
             let (x, y) = switch turn {
@@ -105,6 +122,14 @@ extension PaintDocument {
         let changed = layers.enumerated().map { change($0.offset, $0.element) }
         self = PaintDocument(size: newSize, layers: changed)!
         activate(active)
+    }
+}
+
+extension Layer {
+    fileprivate func transformingText(_ change: CGAffineTransform) -> Layer {
+        var result = covering(PixelSize(width: 1, height: 1))
+        result.transformText(by: change)
+        return result
     }
 }
 

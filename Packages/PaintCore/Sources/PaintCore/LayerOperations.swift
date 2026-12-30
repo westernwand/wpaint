@@ -7,7 +7,14 @@ extension Layer {
     /// The layer with pixels that cover at least the whole canvas, and nothing but a
     /// whole-pixel offset as its transform, so that tools can draw anywhere on it.
     /// Pixels outside the canvas are kept. The layer looks the same as before.
+    ///
+    /// Tools don't draw on text, so a text layer stays as small as its text.
     public func covering(_ canvas: PixelSize) -> Layer {
+        if text != nil {
+            var result = self
+            result.applyTransformToText()
+            return result
+        }
         let canvasArea = PixelRect(canvas)
         if transform.wholePixelOffset != nil && canvasBounds.union(canvasArea) == canvasBounds { return self }
 

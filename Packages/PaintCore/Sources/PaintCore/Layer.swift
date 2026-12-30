@@ -3,10 +3,11 @@
 
 import Foundation
 
-/// What a layer holds. Raster is the only kind in version 1. Other kinds, such as
-/// editable text, can be added as new cases.
+/// What a layer holds.
 public enum LayerContent: Equatable, Sendable {
     case raster(Bitmap)
+    /// Text that can be edited. Tools can't draw on it.
+    case text(RenderedText)
 }
 
 /// One layer of a document.
@@ -54,10 +55,12 @@ public struct Layer: Identifiable, Equatable, Sendable {
     public var bitmap: Bitmap {
         switch content {
         case .raster(let bitmap): bitmap
+        case .text(let rendered): rendered.bitmap
         }
     }
 
-    /// Changes the layer's pixels in place.
+    /// Changes the layer's pixels in place. Text layers stay as they are, because their
+    /// pixels only come from their text.
     ///
     /// Reading `bitmap`, changing it and storing it back would copy the whole layer
     /// every time, which is too slow for drawing.
@@ -67,6 +70,7 @@ public struct Layer: Identifiable, Equatable, Sendable {
             content = Self.placeholder  // So that `bitmap` is the only reference.
             change(&bitmap)
             content = .raster(bitmap)
+        case .text: break
         }
     }
 
