@@ -103,7 +103,10 @@ struct ImageCommandTests {
         #expect(setup.tools.paste(large, at: CGPoint(x: 7, y: 7), growingCanvas: true))
         #expect(setup.size == PixelSize(width: 60, height: 30))
         #expect(setup.document.flattened[59, 19] == red && setup.document.flattened[59, 20] == .clear)
-        #expect(setup.tools.selection?.area == PixelRect(x: 0, y: 0, width: 60, height: 20))
+        #expect(setup.tools.cancelPending() && setup.size == small && !setup.undo.canUndo)
+
+        #expect(setup.tools.paste(large, at: CGPoint(x: 7, y: 7), growingCanvas: true) && setup.tools.confirmPending())
+        #expect(setup.size == PixelSize(width: 60, height: 30) && setup.document.flattened[59, 19] == red)
         setup.undo.undo()
         #expect(setup.size == small && !setup.undo.canUndo, "one step")
     }

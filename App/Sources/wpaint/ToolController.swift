@@ -65,23 +65,6 @@ final class ToolController {
         case transform(Transforming)
     }
 
-    struct Selection {
-        /// In the layer's own pixels.
-        var area: PixelRect
-        /// The pixels that have been picked up, once the selection has been moved or
-        /// pasted. The document always shows them in place. Keeping them here means that
-        /// moving again uncovers what is underneath.
-        fileprivate var floating: Floating?
-    }
-
-    fileprivate struct Floating {
-        var pixels: Bitmap
-        /// The pixels to show, which may leave out the background colour.
-        var shown: Bitmap
-        /// The layer without those pixels.
-        var base: Bitmap
-    }
-
     private let document: ImageDocument
     let settings: ToolSettings
     private var drag: Drag?
@@ -126,6 +109,11 @@ final class ToolController {
         if case .spray = drag { true } else { false }
     }
 
+    /// Whether every position of the mouse matters, and not only the latest.
+    var needsEveryPosition: Bool {
+        if case .stroke = drag { true } else { false }
+    }
+
     /// Returns false if the tool can't be used here.
     func mouseDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> Bool {
         // Holding Option swaps the two colours, as in the original.
@@ -154,26 +142,28 @@ final class ToolController {
 
         let layer = document.contents.activeLayer
         guard layer.isVisible, !layer.isLocked, let pixel = layer.pixel(at: point) else { return false }
+        func paint(_ color: Pixel) -> Paint { Paint(.color(color), preservesAlpha: layer.locksTransparency) }
         switch settings.tool {
         case .brush:
-            startStroke(.color(primary), at: point)
+            startStroke(paint(primary), at: point)
         case .eraser:
+            guard !layer.locksTransparency else { return false }
             startStroke(.erase, at: point)
         case .airbrush:
             document.beginStep(settings.tool.name)
-            drag = .spray(.color(primary), pixel)
+            drag = .spray(paint(primary), pixel)
             tick()
         case .fill:
             document.beginStep(settings.tool.name)
-            document.draw { $0.floodFill(from: pixel, with: .color(primary), tolerance: settings.tolerance) }
+            document.draw { $0.floodFill(from: pixel, with: paint(primary), tolerance: settings.tolerance) }
             document.endStep()
         case .line:
-            startShape(at: point, stroke: .color(primary), fill: nil)
+            startShape(at: point, stroke: paint(primary), fill: nil)
         case .rectangle, .roundedRectangle, .ellipse:
             switch settings.fillStyle {
-            case .outline: startShape(at: point, stroke: .color(primary), fill: nil)
-            case .fill: startShape(at: point, stroke: nil, fill: .color(primary))
-            case .both: startShape(at: point, stroke: .color(primary), fill: .color(secondary))
+            case .outline: startShape(at: point, stroke: paint(primary), fill: nil)
+            case .fill: startShape(at: point, stroke: nil, fill: paint(primary))
+            case .both: startShape(at: point, stroke: paint(primary), fill: paint(secondary))
             }
         case .curve:
             if case .curve(var curve) = pending {
@@ -193,7 +183,7 @@ final class ToolController {
             }
             document.beginStep(settings.tool.name)
             preview = Preview(base: document.contents.activeLayer.bitmap)
-            pending = .curve(Curve(start: pixel, end: pixel, paint: .color(primary)))
+            pending = .curve(Curve(start: pixel, end: pixel, paint: paint(primary)))
             drag = .curve(.end)
             mouseDragged(to: point, modifiers: modifiers)
         case .text:
@@ -205,10 +195,12 @@ final class ToolController {
             } else {
                 requestText? { [weak self] in self?.place($0) }
             }
-        case .selection:
-            if let selection, selection.area.contains(pixel) {
+        case .selection, .floodSelection:
+            if let selection, selection.region.contains(pixel) {
                 pickUpSelection(copying: isSwapped)
                 drag = .move(dx: pixel.x - selection.area.x, dy: pixel.y - selection.area.y)
+            } else if settings.tool == .floodSelection {
+                selectSimilar(from: pixel)
             } else {
                 selection = nil
                 drag = .select(from: pixel)
@@ -260,10 +252,10 @@ final class ToolController {
             pending = .curve(curve)
             refreshPending()
         case .select(let start):
-            let area = PixelRect(from: start, to: pixel)
-                .intersection(document.contents.activeLayer.bitmap.bounds)
+            // The drag can start and end outside the canvas.
+            let area = PixelRect(from: start, to: pixel).intersection(selectableArea)
             // A click without a drag only removes the old selection.
-            selection = area.isEmpty || start == pixel ? nil : Selection(area: area)
+            selection = start == pixel ? nil : Selection(PixelRegion(area))
         case .move(let dx, let dy):
             moveSelection(to: PixelPoint(x: pixel.x - dx, y: pixel.y - dy))
         case .pickColor, .transform:
@@ -355,7 +347,8 @@ final class ToolController {
         guard case .text(let pixels) = pending,
             let corner = document.contents.activeLayer.pixel(at: point)
         else { return }
-        show { $0.stamp(pixels, at: corner) }
+        let preservesAlpha = document.contents.activeLayer.locksTransparency
+        show { $0.stamp(pixels, at: corner, preservesAlpha: preservesAlpha) }
     }
 
     // MARK: Curve
@@ -425,14 +418,14 @@ final class ToolController {
         let area: PixelRect
         if let selection {
             guard let selected = selection.floating.map({ withoutBackground($0.pixels) })
-                ?? bitmap.cropped(to: selection.area).map(withoutBackground) else { return false }
+                ?? bitmap.cropped(to: selection.region).map(withoutBackground) else { return false }
             pixels = selected
             area = selection.area
             if let floating = selection.floating {
                 base = floating.base
             } else {
                 base = bitmap
-                base.fill(area, with: .clear)
+                base.fill(selection.region, with: .clear)
             }
         } else {
             guard let visible = bitmap.visibleBounds, let all = bitmap.cropped(to: visible) else { return false }
@@ -453,9 +446,10 @@ final class ToolController {
         return true
     }
 
-    /// Adds an image as a new layer, scaled down to fit the canvas, and leaves it open for
-    /// adjustments. Cancelling removes the layer again.
-    func place(_ pixels: Bitmap, named name: String, as command: String) {
+    /// Adds an image as a new layer, and leaves it open for adjustments. Cancelling removes
+    /// the layer again. An image that is larger than the canvas is scaled down to fit in the
+    /// middle of it.
+    func place(_ pixels: Bitmap, named name: String, centeredAt point: CGPoint, as command: String) {
         finishPending()
         selection = nil
         let canvas = document.contents.size
@@ -465,9 +459,12 @@ final class ToolController {
         preview = Preview(base: empty)
         let scale = min(
             Double(canvas.width) / Double(pixels.width), Double(canvas.height) / Double(pixels.height), 1)
-        let start = LayerTransform(
-            x: Double(canvas.width - pixels.width) / 2, y: Double(canvas.height - pixels.height) / 2,
+        let center = scale < 1 ? CGPoint(x: Double(canvas.width) / 2, y: Double(canvas.height) / 2) : point
+        var start = LayerTransform(
+            x: center.x - Double(pixels.width) / 2, y: center.y - Double(pixels.height) / 2,
             scaleX: scale, scaleY: scale)
+        // Whole pixels keep the image sharp.
+        if scale == 1 { (start.x, start.y) = (start.x.rounded(), start.y.rounded()) }
         pending = .transform(Transforming(pixels: pixels, transform: start))
         show(start)
     }
@@ -554,7 +551,8 @@ final class ToolController {
         case nil:
             break
         }
-        selection?.floating = nil
+        // Any part that was moved off the layer is gone now.
+        if let selection { self.selection = selection.clipped(to: document.contents.activeLayer.bitmap.bounds) }
     }
 
     /// Abandons a curve, transform or text that isn't finished. Returns false if there was none.
@@ -575,13 +573,38 @@ final class ToolController {
     }
 
     func selectAll() {
-        settings.tool = .selection
+        if !settings.tool.selects { settings.tool = .selection }
         finishPending()
+        selection = Selection(PixelRegion(selectableArea))
+    }
+
+    /// Selects everything on the canvas that isn't selected, and the other way around.
+    func invertSelection() {
+        finishPending()
+        selection = Selection(selection?.region.inverted(in: selectableArea))
+    }
+
+    /// Selects the connected pixels of a similar colour on the active layer.
+    private func selectSimilar(from pixel: PixelPoint) {
+        // Pixels outside the canvas can't be seen, so a click there selects nothing.
+        let region = selectableArea.contains(pixel)
+            ? document.contents.activeLayer.bitmap.floodRegion(from: pixel, tolerance: settings.selectionTolerance)
+            : nil
+        selection = Selection(region?.intersection(selectableArea), floodStart: pixel)
+    }
+
+    /// Selects again from the same place after the tolerance has changed.
+    func refreshFloodSelection() {
+        guard settings.tool == .floodSelection, let start = selection?.floodStart else { return }
+        selectSimilar(from: start)
+    }
+
+    /// The part of the active layer that is on the canvas.
+    private var selectableArea: PixelRect {
         let layer = document.contents.activeLayer, canvas = document.contents.size
-        let area = PixelRect(
+        return PixelRect(
             x: -layer.origin.x, y: -layer.origin.y, width: canvas.width, height: canvas.height)
             .intersection(layer.bitmap.bounds)
-        selection = area.isEmpty ? nil : Selection(area: area)
     }
 
     /// Makes a layer active, and keeps the selection in the same place on the canvas.
@@ -590,24 +613,23 @@ final class ToolController {
         finishPending()
         let old = document.contents.activeLayer.origin
         document.activate(id)
-        guard var area = selection?.area else { return }
+        guard var selection else { return }
         let layer = document.contents.activeLayer
-        area.x += old.x - layer.origin.x
-        area.y += old.y - layer.origin.y
-        area = area.intersection(layer.bitmap.bounds)
-        selection = area.isEmpty ? nil : Selection(area: area)
+        selection.move(to: PixelPoint(
+            x: selection.area.x + old.x - layer.origin.x, y: selection.area.y + old.y - layer.origin.y))
+        self.selection = selection.clipped(to: layer.bitmap.bounds)
     }
 
     /// Lifts the selected pixels, leaving a transparent hole, or a copy of them.
     private func pickUpSelection(copying: Bool) {
         guard var selection else { return }
         let bitmap = document.contents.activeLayer.bitmap
-        guard let pixels = selection.floating?.pixels ?? bitmap.cropped(to: selection.area) else { return }
+        guard let pixels = selection.floating?.pixels ?? bitmap.cropped(to: selection.region) else { return }
         var base = selection.floating?.base ?? bitmap
         if copying {
             base = bitmap
         } else if selection.floating == nil {
-            base.fill(selection.area, with: .clear)
+            base.fill(selection.region, with: .clear)
         }
         selection.floating = Floating(pixels: pixels, shown: withoutBackground(pixels), base: base)
         self.selection = selection
@@ -622,14 +644,14 @@ final class ToolController {
     private func moveSelection(to corner: PixelPoint) {
         guard var selection, let floating = selection.floating else { return }
         show { $0.stamp(floating.shown, at: corner) }
-        (selection.area.x, selection.area.y) = (corner.x, corner.y)
+        selection.move(to: corner)
         self.selection = selection
     }
 
     /// The selected pixels, for the clipboard.
     var selectedPixels: Bitmap? {
         guard let selection else { return nil }
-        return selection.floating?.pixels ?? document.contents.activeLayer.bitmap.cropped(to: selection.area)
+        return selection.floating?.pixels ?? document.contents.activeLayer.bitmap.cropped(to: selection.region)
     }
 
     /// Erases the selected pixels. Returns false if there is no selection, or the layer
@@ -637,13 +659,13 @@ final class ToolController {
     @discardableResult
     func deleteSelection(named name: String = "Delete") -> Bool {
         let layer = document.contents.activeLayer
-        guard let selection, layer.isVisible, !layer.isLocked else { return false }
+        guard let selection, layer.isVisible, !layer.isLocked, !layer.locksTransparency else { return false }
         document.beginStep(name)
         document.draw { bitmap in
             if let base = selection.floating?.base {
                 bitmap.copy(selection.area, from: base)
             } else {
-                bitmap.fill(selection.area, with: .clear)
+                bitmap.fill(selection.region, with: .clear)
             }
             return selection.area
         }
@@ -652,15 +674,15 @@ final class ToolController {
         return true
     }
 
-    /// Adds pixels to the active layer as a selection that can be moved. The canvas can
-    /// grow to fit them, as part of the same undo step.
+    /// Adds pixels to the active layer, and leaves them open in Free Transform. Cancelling
+    /// removes them again. The canvas can grow to fit them, as part of the same undo step.
     @discardableResult
     func paste(_ pixels: Bitmap, at point: CGPoint, growingCanvas: Bool = false) -> Bool {
         guard document.contents.activeLayer.isVisible, !document.contents.activeLayer.isLocked else {
             return false
         }
-        settings.tool = .selection
         finishPending()
+        selection = nil
         document.beginStep("Paste")
         var point = point
         if growingCanvas {
@@ -675,13 +697,10 @@ final class ToolController {
             document.cancelStep()
             return false
         }
-        selection = Selection(
-            area: PixelRect(x: corner.x, y: corner.y, width: pixels.width, height: pixels.height),
-            floating: Floating(pixels: pixels, shown: withoutBackground(pixels), base: layer.bitmap))
         preview = Preview(base: layer.bitmap)
-        moveSelection(to: corner)
-        preview = nil
-        document.endStep()
+        let start = LayerTransform(x: Double(corner.x + layer.origin.x), y: Double(corner.y + layer.origin.y))
+        pending = .transform(Transforming(pixels: withoutBackground(pixels), transform: start))
+        show(start)
         return true
     }
 }

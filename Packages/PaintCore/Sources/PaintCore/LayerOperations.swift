@@ -101,8 +101,27 @@ extension Bitmap {
         let area = transform.canvasBounds(of: other.size).intersection(bounds)
         guard !area.isEmpty else { return .empty }
         let image = other.makeImage()
-        draw { transform.draw(image, in: $0) }
+        drawConcurrently(area, strips: Compositor.strips(for: area)) { context, strip in
+            context.clip(to: CGRect(strip))
+            transform.draw(image, in: context)
+        }
         return area
+    }
+
+    /// Part of the bitmap, smoothly scaled for the screen. `area` is in the scaled image's
+    /// pixels, so that neighbouring areas fit together. This uses several cores, which
+    /// makes it many times faster than having a view scale the image.
+    public func scaled(by scale: Double, area: PixelRect) -> Bitmap {
+        var result = Bitmap(width: area.width, height: area.height)
+        let image = makeImage(), size = CGSize(width: Double(width) * scale, height: Double(height) * scale)
+        result.drawConcurrently(result.bounds, strips: Compositor.strips(for: result.bounds)) { context, strip in
+            context.clip(to: CGRect(strip))
+            context.interpolationQuality = .high
+            context.translateBy(x: -CGFloat(area.x), y: size.height - CGFloat(area.y))
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: CGRect(origin: .zero, size: size))
+        }
+        return result
     }
 }
 

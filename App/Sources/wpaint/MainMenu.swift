@@ -9,7 +9,7 @@ enum MainMenu {
 
     static func make() -> NSMenu {
         let main = NSMenu()
-        for menu in [app(), file(), edit(), image(), layer(), format(), view(), window(), help()] {
+        for menu in [app(), file(), edit(), selection(), image(), layer(), format(), view(), window(), help()] {
             let item = NSMenuItem()
             item.submenu = menu
             main.addItem(item)
@@ -71,11 +71,17 @@ enum MainMenu {
             item("Paste and Match Style", #selector(NSTextView.pasteAsPlainText), "v", [.command, .option, .shift]),
             item("Delete", #selector(NSText.delete)),
             .separator(),
-            item("Select All", #selector(NSText.selectAll), "a"),
-            item("Deselect", #selector(CanvasView.deselect), "d"),
-            .separator(),
             item("Free Transform", #selector(DocumentWindowController.freeTransform), "t", [.command, .option]),
             item("Clear Image", #selector(CanvasView.clearImage)),
+        ])
+    }
+
+    private static func selection() -> NSMenu {
+        menu("Selection", [
+            // Also selects all the text in a text box.
+            item("Select All", #selector(NSText.selectAll), "a"),
+            item("Deselect", #selector(CanvasView.deselect), "d"),
+            item("Invert Selection", #selector(CanvasView.invertSelection), "i", [.command, .control]),
         ])
     }
 
@@ -105,6 +111,7 @@ enum MainMenu {
             .separator(),
             item("Hide Layer", #selector(DocumentWindowController.toggleLayerVisibility)),
             item("Lock Layer", #selector(DocumentWindowController.toggleLayerLock)),
+            item("Lock Transparency", #selector(DocumentWindowController.toggleTransparencyLock)),
             .separator(),
             item("Flip Layer Horizontal", #selector(DocumentWindowController.flipLayerHorizontal)),
             item("Flip Layer Vertical", #selector(DocumentWindowController.flipLayerVertical)),

@@ -50,6 +50,9 @@ struct LayersPanel: View {
                     .monospacedDigit()
                     .frame(width: 36, alignment: .trailing)
             }
+            Toggle("Lock transparency", isOn: Binding(
+                get: { row?.locksTransparency ?? false }, set: { _ in model.toggleTransparencyLock() }))
+                .help("Paint only where this layer already has something, and don't erase it")
         }
         .disabled(row?.isLocked != false)
     }

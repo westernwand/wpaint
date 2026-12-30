@@ -220,6 +220,50 @@ struct ToolTests {
         #expect(setup.count(red) == 1200)
     }
 
+    @Test(arguments: [Tool.brush, .airbrush, .fill, .line, .curve, .rectangle, .ellipse, .text])
+    func lockedTransparencyStaysAsItWas(tool: Tool) {
+        // Half solid, on the left.
+        var contents = PaintDocument(size: small, background: .clear)
+        contents.draw { $0.fill(PixelRect(x: 0, y: 0, width: 20, height: 30), with: .white); return $0.bounds }
+        contents.update(contents.activeLayerID) { $0.locksTransparency = true }
+        let setup = Setup(tool, contents: contents)
+        setup.settings.width = 20
+        setup.settings.fillStyle = .both
+        if tool == .text {
+            setup.tools.requestText = {
+                $0(NSAttributedString(string: "MMMM", attributes: [
+                    .font: NSFont.boldSystemFont(ofSize: 24), .foregroundColor: NSColor.red,
+                ]))
+            }
+            setup.drag((4, 2))
+        }
+        setup.drag((4, 2), (30, 20))
+        setup.tools.finishPending()
+        #expect(setup.count(.white) + setup.count(.clear) < 1200, "it painted")
+        for y in 0..<30 { for x in 0..<40 where setup.image[x, y].a != (x < 20 ? 255 : 0) {
+            Issue.record("\(x), \(y) changed")
+            return
+        } }
+    }
+
+    @Test func lockedTransparencyCannotBeErased() {
+        let setup = Setup(.eraser)
+        let controller = DocumentWindowController(document: setup.document, settings: setup.settings)
+        let tools = controller.canvas.tools
+        controller.toggleTransparencyLock(nil)
+        #expect(setup.undo.undoActionName == "Lock Transparency" && controller.layers.activeRow!.locksTransparency)
+        #expect(!tools.mouseDown(at: CGPoint(x: 5, y: 5)))
+        tools.selectAll()
+        #expect(!tools.deleteSelection() && setup.image == white)
+        let item = NSMenuItem(title: "", action: #selector(DocumentWindowController.toggleTransparencyLock), keyEquivalent: "")
+        #expect(controller.validateMenuItem(item) && item.state == .on)
+        controller.toggleTransparencyLock(nil)
+        #expect(controller.validateMenuItem(item) && item.state == .off)
+        #expect(tools.deleteSelection())
+        controller.layers.toggleLock(of: controller.layers.activeID)
+        #expect(!controller.validateMenuItem(item), "a locked layer keeps its options")
+    }
+
     @Test func pickingColors() {
         var contents = PaintDocument(size: small)
         contents.add(Layer(name: "Empty", content: .raster(Bitmap(size: small))))
@@ -418,14 +462,32 @@ struct ToolTests {
         #expect(setup.count(.clear) == 1200)
     }
 
-    @Test func pastingMakesAMovableSelection() {
+    @Test func pastingOpensFreeTransform() {
         let setup = Setup(.brush)
-        #expect(setup.tools.paste(Bitmap(width: 60, height: 4, fill: red), at: CGPoint(x: 0, y: 0)))
-        #expect(setup.settings.tool == .selection && setup.count(red) == 160)
-        #expect(setup.undo.undoActionName == "Paste")
-        setup.drag((1, 1), (-19, 11))
+        let before = setup.image
+        let wide = Bitmap(width: 60, height: 4, fill: red)
+        #expect(setup.tools.paste(wide, at: .zero))
+        #expect(setup.tools.status.isTransforming && setup.tools.selection == nil && setup.count(red) == 160)
+        #expect(setup.settings.tool == .brush, "the tool stays the same")
+        #expect(setup.tools.cancelPending() && setup.image == before && !setup.undo.canUndo)
+
+        #expect(setup.tools.paste(wide, at: .zero))
+        setup.drag((21, 2), (1, 12))
         #expect(setup.count(red) == 160 && setup.image[39, 10] == red && setup.image[0, 0] == .white)
-        #expect(setup.tools.selectedPixels?.width == 60)
+        #expect(setup.tools.confirmPending() && setup.undo.undoActionName == "Paste")
+        #expect(setup.count(red) == 160 && setup.image[39, 10] == red)
+        setup.undo.undo()
+        #expect(setup.image == before && !setup.undo.canUndo, "one step for all of it")
+    }
+
+    @Test func pastingExactlyKeepsThePixels() {
+        let setup = Setup(.selection)
+        var pixels = Bitmap(width: 8, height: 6)
+        for y in 0..<6 { for x in 0..<8 where (x + y) % 2 == 0 { pixels[x, y] = x < 4 ? red : blue } }
+        #expect(setup.tools.paste(pixels, at: CGPoint(x: 3.7, y: 2.2)) && setup.tools.confirmPending())
+        for y in 0..<6 {
+            for x in 0..<8 { #expect(setup.image[x + 3, y + 2] == (pixels[x, y] == .clear ? .white : pixels[x, y])) }
+        }
     }
 
     @Test func deletingASelectionThatIsPartlyOutside() {
@@ -505,7 +567,12 @@ struct ToolTests {
 
     @Test(arguments: Tool.allCases)
     func everyToolHasItsOwnKeyAndSymbol(tool: Tool) {
-        #expect(NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: nil) != nil)
+        if let name = tool.symbolName {
+            #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil)
+        } else {
+            #expect(tool == .fill)
+        }
+        #expect(tool.icon.isTemplate, "it takes the color of the text")
         #expect(Tool.allCases.count { $0.key == tool.key } == 1)
         #expect(tool.key != "x", "x swaps the colors")
     }

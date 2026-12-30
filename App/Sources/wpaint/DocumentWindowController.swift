@@ -10,8 +10,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     let scrollView: CanvasScrollView
     let layers: LayersModel
     private let layersPanel: NSView
-    /// Once the user has shown or hidden the panel, it no longer opens by itself.
-    private var hasChosenPanel = false
 
     init(document: ImageDocument, settings: ToolSettings = .shared) {
         canvas = CanvasView(document: document, settings: settings)
@@ -24,16 +22,13 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             addFromClipboard: { controller?.pasteAsNewLayer(nil) }))
         layersPanel.sizingOptions = []
         self.layersPanel = layersPanel
-        // The panel stays hidden until there is more than one layer.
-        let showsLayers = document.contents.layers.count > 1
-        layersPanel.isHidden = !showsLayers
 
         // Fit the image, but stay well inside the screen.
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
         let image = canvas.frame.size
         let size = NSSize(
             width: min(
-                max(image.width + 40 + ToolPalette.width, 640) + (showsLayers ? LayersPanel.width : 0),
+                max(image.width + 40 + ToolPalette.width, 704) + LayersPanel.width,
                 screen.width * 0.85),
             height: min(max(image.height + 40, 500), screen.height * 0.8))
         let window = NSWindow(
@@ -57,8 +52,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
         window.contentView = content
-        window.contentMinSize = NSSize(width: 560, height: 300)
+        window.contentMinSize = NSSize(width: 624, height: 300)
         window.tabbingMode = .automatic
+        // The same colours as the image. Drawing in the screen's own, deeper format is much
+        // slower, and has nothing to add.
+        window.colorSpace = .sRGB
+        window.depthLimit = .twentyfourBitRGB
         super.init(window: window)
         controller = self
 
@@ -81,12 +80,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             showZoom(scrollView.magnification)
         }
         showZoom(scrollView.magnification)
-        layers.isShown = showsLayers
+        layers.isShown = true
         layers.onActivate = { [weak self] in self?.focusCanvas() }
-        layers.onLayerCountChange = { [weak self] in
-            guard let self, $0 > 1, !hasChosenPanel else { return }
-            showsLayersPanel = true
-        }
     }
 
     private func focusCanvas() { window?.makeFirstResponder(canvas) }
@@ -100,7 +95,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
     }
 
     @objc func toggleLayersPanel(_ sender: Any?) {
-        hasChosenPanel = true
         showsLayersPanel.toggle()
     }
 

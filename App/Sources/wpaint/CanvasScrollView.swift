@@ -81,6 +81,26 @@ final class CanvasScrollView: NSScrollView {
         updateGuides()
     }
 
+    // MARK: Selecting from outside the canvas
+
+    /// Whether a drag can start in the empty space around the canvas.
+    private var selectsFromOutside: Bool {
+        guard let tools = (documentView as? CanvasView)?.tools else { return false }
+        return tools.settings.tool.selects && !tools.hasPendingWork
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard selectsFromOutside, let canvas = documentView as? CanvasView else {
+            return super.mouseDown(with: event)
+        }
+        canvas.mouseDown(with: event)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if selectsFromOutside { addCursorRect(contentView.frame, cursor: Tool.selection.cursor) }
+    }
+
     // MARK: Dropping images
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

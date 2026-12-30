@@ -29,9 +29,13 @@ public enum Compositor {
     static func draw(
         _ document: PaintDocument, on image: inout Bitmap, area: PixelRect, strips: Int? = nil
     ) {
-        let isBig = area.width * area.height >= 1 << 18
-        let strips = strips ?? (isBig ? ProcessInfo.processInfo.activeProcessorCount : 1)
-        image.drawConcurrently(area, strips: strips) { draw(document.layers, in: $0, area: $1) }
+        image.drawConcurrently(area, strips: strips ?? self.strips(for: area)) {
+            draw(document.layers, in: $0, area: $1)
+        }
+    }
+
+    static func strips(for area: PixelRect) -> Int {
+        area.width * area.height >= 1 << 18 ? ProcessInfo.processInfo.activeProcessorCount : 1
     }
 
     static func draw(_ layers: [Layer], in context: CGContext, area: PixelRect) {

@@ -14,6 +14,7 @@ final class LayersModel {
         var name: String
         var isVisible: Bool
         var isLocked: Bool
+        var locksTransparency: Bool
         var opacity: Double
         var blendMode: BlendMode
     }
@@ -40,7 +41,6 @@ final class LayersModel {
     @ObservationIgnored private var isUpdateScheduled = false
     /// Called after choosing a layer, so that the canvas can take the keyboard back.
     @ObservationIgnored var onActivate: (() -> Void)?
-    @ObservationIgnored var onLayerCountChange: ((Int) -> Void)?
 
     init(document: ImageDocument, tools: ToolController) {
         self.document = document
@@ -56,15 +56,13 @@ final class LayersModel {
         let contents = document.contents
         let new = contents.layers.reversed().map {
             Row(id: $0.id, name: $0.name, isVisible: $0.isVisible, isLocked: $0.isLocked,
-                opacity: $0.opacity, blendMode: $0.blendMode)
+                locksTransparency: $0.locksTransparency, opacity: $0.opacity, blendMode: $0.blendMode)
         }
-        let countChanged = new.count != rows.count
         if new != rows { rows = new }
         if activeID != contents.activeLayerID { activeID = contents.activeLayerID }
         canMergeDown = contents.canMergeDown(activeID)
         canMergeVisible = contents.canMergeVisible
         canFlatten = contents.canFlatten
-        if countChanged { onLayerCountChange?(new.count) }
 
         // Thumbnails can wait until the current event has been dealt with.
         guard isShown, !isUpdateScheduled else { return }
@@ -110,11 +108,16 @@ final class LayersModel {
     }
 
     /// Adds pixels as a layer of their own, centred on a canvas position. An image that is
-    /// larger than the canvas is made to fit instead, and can be resized right away.
-    func add(_ pixels: Bitmap, named name: String? = nil, centeredAt point: CGPoint, as command: String) {
+    /// larger than the canvas is made to fit instead. Free Transform opens for that, or if
+    /// it's asked for.
+    func add(
+        _ pixels: Bitmap, named name: String? = nil, centeredAt point: CGPoint, as command: String,
+        transforming: Bool = false
+    ) {
         let canvas = document.contents.size
-        if pixels.width > canvas.width || pixels.height > canvas.height {
-            tools.place(pixels, named: name ?? document.contents.nextLayerName, as: command)
+        if transforming || pixels.width > canvas.width || pixels.height > canvas.height {
+            tools.place(
+                pixels, named: name ?? document.contents.nextLayerName, centeredAt: point, as: command)
             // So that Return and Escape work.
             onActivate?()
             return
@@ -172,6 +175,14 @@ final class LayersModel {
     func toggleLock(of id: Layer.ID) {
         guard let row = rows.first(where: { $0.id == id }) else { return }
         document.perform(row.isLocked ? "Unlock Layer" : "Lock Layer") { $0.update(id) { $0.isLocked.toggle() } }
+    }
+
+    /// Whether tools leave the active layer's transparency alone.
+    func toggleTransparencyLock() {
+        guard let row = activeRow, !row.isLocked else { return }
+        document.perform(row.locksTransparency ? "Unlock Transparency" : "Lock Transparency") {
+            $0.update(row.id) { $0.locksTransparency.toggle() }
+        }
     }
 
     /// Moves rows as a list reports it: `destination` counts the rows before the gap.

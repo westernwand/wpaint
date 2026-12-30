@@ -30,7 +30,8 @@ private func sampleDocument() -> PaintDocument {
         opacity: 0.3, blendMode: .softLight, isLocked: true))
     doc.add(Layer(
         name: "", content: .raster(Bitmap(width: 5, height: 6, fill: red)),
-        transform: LayerTransform(x: 9, y: -2), blendMode: .colorDodge, isVisible: false))
+        transform: LayerTransform(x: 9, y: -2), blendMode: .colorDodge, isVisible: false,
+        locksTransparency: true))
     doc.activate(doc.layers[1].id)
     return doc
 }

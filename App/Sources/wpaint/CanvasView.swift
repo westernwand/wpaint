@@ -92,18 +92,27 @@ final class CanvasView: NSView, NSMenuItemValidation {
         context.clip(to: dirtyRect)
         drawCheckerboard(in: dirtyRect, context)
 
-        let area = PixelRect(covering: dirtyRect.insetBy(dx: -smoothingMargin, dy: -smoothingMargin))
-            .intersection(document.flattened.bounds)
-        if let image = document.flattened.makeImage(of: area) {
-            context.saveGState()
-            // Hard-edged pixels when zoomed in, and smooth ones when zoomed out.
-            context.interpolationQuality = zoom >= 1 ? .none : .high
-            context.translateBy(x: CGFloat(area.x), y: CGFloat(area.maxY))
-            context.scaleBy(x: 1, y: -1)
-            context.draw(image, in: CGRect(x: 0, y: 0, width: area.width, height: area.height))
-            context.restoreGState()
+        // Hard-edged pixels when zoomed in, and smooth ones when zoomed out.
+        context.interpolationQuality = .none
+        if zoom >= 1 {
+            let area = PixelRect(covering: dirtyRect).intersection(document.flattened.bounds)
+            if let image = document.flattened.makeImage(of: area) { draw(image, in: NSRect(area), context) }
+        } else {
+            // Scale to the screen's own pixels first, so that they can be copied as they are.
+            let scale = zoom * (window?.backingScaleFactor ?? 2)
+            let area = PixelRect(covering: dirtyRect.applying(CGAffineTransform(scaleX: scale, y: scale)))
+            let image = document.flattened.scaled(by: scale, area: area).makeImage()
+            draw(image, in: NSRect(area).applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)), context)
         }
         if grid.isVisible(at: zoom) { drawGrid(in: dirtyRect, context) }
+    }
+
+    private func draw(_ image: CGImage, in rect: CGRect, _ context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+        context.restoreGState()
     }
 
     /// The background that shows through transparent pixels. Its squares stay the same
@@ -143,17 +152,28 @@ final class CanvasView: NSView, NSMenuItemValidation {
     /// Call this when the selection or the zoom level changes.
     func updateOverlay() {
         overlay.frame = bounds
-        overlay.show(selectionCorners, zoom: zoom)
+        // Outlines around something like a noisy photo can have millions of corners. Dashes
+        // along them would be slow to move, and at some point so would drawing them.
+        let corners = tools.selection?.region.cornerCount ?? 0
+        let outline = corners > 200_000
+            ? selectionBounds.map { CGPath(rect: $0, transform: nil) } : selectionOutline
+        overlay.show(outline, zoom: zoom, isPlain: corners > 10_000 && corners <= 200_000)
         (enclosingScrollView as? CanvasScrollView)?.updateSizeLabel()
     }
 
-    private var selectionCorners: [CGPoint]? {
-        tools.selection.map { document.contents.activeLayer.canvasCorners(of: $0.area) }
+    /// The edges of the selection on the canvas, without the lines between its parts.
+    var selectionOutline: CGPath? {
+        guard var region = tools.selection?.region else { return nil }
+        let origin = document.contents.activeLayer.origin
+        region.origin.x += origin.x
+        region.origin.y += origin.y
+        return region.outline
     }
 
     /// The smallest rectangle on the canvas around the selection.
     var selectionBounds: NSRect? {
-        guard let corners = selectionCorners else { return nil }
+        guard let area = tools.selection?.area else { return nil }
+        let corners = document.contents.activeLayer.canvasCorners(of: area)
         let x = corners.map(\.x), y = corners.map(\.y)
         return NSRect(x: x.min()!, y: y.min()!, width: x.max()! - x.min()!, height: y.max()! - y.min()!)
     }
@@ -178,11 +198,15 @@ final class CanvasView: NSView, NSMenuItemValidation {
 
     @objc private func toolWillChange(_ notification: Notification) {
         tools.finishPending()
-        tools.deselect()
+        // The two selection tools can be used on the same selection.
+        let new = notification.userInfo?[ToolSettings.newToolKey] as? Tool
+        if !tools.settings.tool.selects || new?.selects != true { tools.deselect() }
         // The new tool has its own cursor. Ask again once it is in place.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             window?.invalidateCursorRects(for: self)
+            // The space around the canvas has one too, for some tools.
+            if let scrollView = enclosingScrollView { window?.invalidateCursorRects(for: scrollView) }
         }
     }
 
@@ -191,6 +215,14 @@ final class CanvasView: NSView, NSMenuItemValidation {
     }
 
     override func mouseMoved(with event: NSEvent) { tools.mouseMoved(to: position(of: event)) }
+
+    private static let dragEvents: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp, .flagsChanged]
+
+    /// Waits for the next event of a drag. Tests replace it, because the real one runs the
+    /// whole app.
+    var nextDragEvent = { (until: Date) -> NSEvent? in
+        NSApp.nextEvent(matching: CanvasView.dragEvents, until: until, inMode: .eventTracking, dequeue: true)
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
@@ -201,18 +233,33 @@ final class CanvasView: NSView, NSMenuItemValidation {
         }
         guard tools.isDragging else { return }
         // Handle the whole drag here, so that no menu command can run in the middle.
+        // Freehand strokes use every position that the mouse reports, to follow it closely.
+        let wasCoalescing = NSEvent.isMouseCoalescingEnabled
+        if tools.needsEveryPosition { NSEvent.isMouseCoalescingEnabled = false }
+        defer { NSEvent.isMouseCoalescingEnabled = wasCoalescing }
         var last = position(of: event)
         var nextTick = Date.now.addingTimeInterval(0.02)
         while true {
-            let next = window.nextEvent(
-                matching: [.leftMouseDragged, .leftMouseUp, .flagsChanged],
-                until: tools.needsTicks ? nextTick : .distantFuture, inMode: .eventTracking, dequeue: true)
-            if next?.type == .leftMouseUp { break }
-            if let next {
-                // Pressing Shift changes the shape even if the mouse stays still.
-                if next.type == .leftMouseDragged { last = position(of: next) }
-                tools.mouseDragged(to: last, modifiers: next.modifierFlags)
+            // Waiting for an event also updates the screen. Deal with everything that arrived
+            // meanwhile in one go, or a fast mouse gets further and further ahead. Collect it
+            // before drawing, because asking for events after a change updates the screen too.
+            var events: [NSEvent] = []
+            var event = nextDragEvent(tools.needsTicks ? nextTick : .distantFuture)
+            while let current = event {
+                events.append(current)
+                if current.type == .leftMouseUp { break }
+                event = nextDragEvent(.distantPast)
             }
+            let isOver = events.last?.type == .leftMouseUp
+            if isOver { events.removeLast() }
+            for (i, event) in events.enumerated() {
+                // Pressing Shift changes the shape even if the mouse stays still.
+                if event.type == .leftMouseDragged { last = position(of: event) }
+                if tools.needsEveryPosition || i == events.count - 1 {
+                    tools.mouseDragged(to: last, modifiers: event.modifierFlags)
+                }
+            }
+            if isOver { break }
             if tools.needsTicks && Date.now >= nextTick {
                 tools.tick()
                 nextTick = max(nextTick.addingTimeInterval(0.02), Date.now)
@@ -330,9 +377,13 @@ final class CanvasView: NSView, NSMenuItemValidation {
 
     /// Copies the image as it looks, with all layers, or the selected part of it.
     func copyMerged(to pasteboard: NSPasteboard) -> Bool {
-        guard let pixels = document.flattened.cropped(to: selectedCanvasArea ?? document.contents.bounds) else {
-            return false
-        }
+        let image = document.flattened
+        guard var region = tools.selection?.region else { return Self.write(image, to: pasteboard) }
+        let origin = document.contents.activeLayer.origin
+        region.origin.x += origin.x
+        region.origin.y += origin.y
+        // A selection that is completely outside the canvas has nothing to copy.
+        guard let pixels = region.intersection(image.bounds).flatMap({ image.cropped(to: $0) }) else { return false }
         return Self.write(pixels, to: pasteboard)
     }
 
@@ -351,9 +402,11 @@ final class CanvasView: NSView, NSMenuItemValidation {
 
     @objc func deselect(_ sender: Any?) { tools.deselect() }
 
+    @objc func invertSelection(_ sender: Any?) { tools.invertSelection() }
+
     @objc func clearImage(_ sender: Any?) {
         let layer = document.contents.activeLayer
-        guard layer.isVisible, !layer.isLocked else { return NSSound.beep() }
+        guard layer.isVisible, !layer.isLocked, !layer.locksTransparency else { return NSSound.beep() }
         document.perform("Clear Image") { document in
             document.draw { bitmap in
                 bitmap.fill(bitmap.bounds, with: .clear)
@@ -371,7 +424,8 @@ final class CanvasView: NSView, NSMenuItemValidation {
         case #selector(redo):
             item.title = document.undoManager?.redoMenuItemTitle ?? "Redo"
             return document.undoManager?.canRedo == true
-        case #selector(cut), #selector(copy(_:)), #selector(delete), #selector(deselect):
+        case #selector(cut), #selector(copy(_:)), #selector(delete), #selector(deselect),
+            #selector(invertSelection):
             return tools.selection != nil
         case #selector(paste):
             return NSImage.canInit(with: .general)

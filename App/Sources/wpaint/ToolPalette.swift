@@ -6,7 +6,7 @@ import SwiftUI
 
 /// The tools, colours and options at the side of each window.
 struct ToolPalette: View {
-    static let width: CGFloat = 116
+    static let width: CGFloat = 180
 
     @Bindable var settings: ToolSettings
     let tools: ToolController
@@ -14,11 +14,17 @@ struct ToolPalette: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                VStack(spacing: 1) {
                     ForEach(Tool.allCases) { toolButton($0) }
                 }
+                Divider()
                 colors
-                if tools.status.isTransforming { transformOptions } else { options }
+                if tools.status.isTransforming {
+                    Divider()
+                    transformOptions
+                } else {
+                    options
+                }
             }
             .padding(10)
         }
@@ -26,6 +32,7 @@ struct ToolPalette: View {
         .frame(width: Self.width)
         .controlSize(.small)
         .onChange(of: settings.width) { tools.refreshPending() }
+        .onChange(of: settings.selectionTolerance) { tools.refreshFloodSelection() }
         .onChange(of: settings.curveBends) { tools.refreshPending() }
         .onChange(of: settings.resampling) { tools.refreshPending() }
     }
@@ -65,12 +72,20 @@ struct ToolPalette: View {
         return Button {
             settings.tool = tool
         } label: {
-            Image(systemName: tool.symbolName)
-                .font(.system(size: 14))
-                .frame(width: 28, height: 28)
-                .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .background(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 7))
-                .contentShape(.rect)
+            HStack(spacing: 6) {
+                Image(nsImage: tool.icon)
+                    .font(.system(size: 14))
+                    .frame(width: 22)
+                Text(tool.name)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 24)
+            .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .background(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help("\(tool.name) (\(tool.key.uppercased()))")
@@ -125,16 +140,7 @@ struct ToolPalette: View {
             .labelsHidden()
             .help("Drag to draw a line, then drag once for each bend. Drag any point to adjust it, and press Return to finish.")
         case .fill:
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Tolerance: \(settings.tolerance)")
-                Slider(
-                    value: Binding(
-                        get: { Double(settings.tolerance) }, set: { settings.tolerance = Int($0.rounded()) }),
-                    in: 0...255)
-                .accessibilityLabel("Tolerance")
-                .accessibilityValue("\(settings.tolerance)")
-                .help("How different a color can be and still be filled")
-            }
+            tolerance($settings.tolerance, help: "How different a color can be and still be filled")
         case .eyedropper:
             Picker("Pick from", selection: $settings.colorSource) {
                 Text("All Layers").tag(ColorSource.allLayers)
@@ -143,11 +149,32 @@ struct ToolPalette: View {
             .pickerStyle(.radioGroup)
             .labelsHidden()
         case .selection:
-            Toggle("Leave out background color", isOn: $settings.selectionOmitsBackground)
-                .fixedSize(horizontal: false, vertical: true)
-                .help("Pixels in the background color become transparent when you move or paste a selection")
+            omitsBackground
+        case .floodSelection:
+            tolerance(
+                $settings.selectionTolerance,
+                help: "How different a color can be and still be selected. Changing it adjusts the last selection.")
+            omitsBackground
         default:
             EmptyView()
+        }
+    }
+
+    private var omitsBackground: some View {
+        Toggle("Leave out background color", isOn: $settings.selectionOmitsBackground)
+            .fixedSize(horizontal: false, vertical: true)
+            .help("Pixels in the background color become transparent when you move or paste a selection")
+    }
+
+    private func tolerance(_ value: Binding<Int>, help: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Tolerance: \(value.wrappedValue)")
+            Slider(
+                value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
+                in: 0...255)
+            .accessibilityLabel("Tolerance")
+            .accessibilityValue("\(value.wrappedValue)")
+            .help(help)
         }
     }
 }

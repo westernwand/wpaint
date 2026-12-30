@@ -44,18 +44,14 @@ private struct Setup {
 
 @Suite(.serialized)
 struct LayerTests {
-    @Test func thePanelOpensWithTheSecondLayer() {
+    @Test func thePanelIsOpenUntilTheUserClosesIt() {
         let setup = Setup()
-        #expect(!setup.controller.showsLayersPanel)
-        setup.layers.add()
-        #expect(setup.controller.showsLayersPanel && setup.names == ["Layer 1", "Background"])
+        #expect(setup.controller.showsLayersPanel && setup.names == ["Background"])
         setup.controller.toggleLayersPanel(nil)
         setup.layers.add()
-        #expect(!setup.controller.showsLayersPanel, "stays closed once the user has closed it")
-
-        var layered = PaintDocument(size: small)
-        layered.add(Layer(name: "A", content: .raster(Bitmap(size: small))))
-        #expect(Setup(contents: layered).controller.showsLayersPanel)
+        #expect(!setup.controller.showsLayersPanel && setup.names == ["Layer 1", "Background"])
+        setup.controller.toggleLayersPanel(nil)
+        #expect(setup.controller.showsLayersPanel)
     }
 
     @Test func everyCommandCanBeUndone() throws {
@@ -136,6 +132,11 @@ struct LayerTests {
         pasteboard.setData(try ImageFile.encode(Bitmap(width: 6, height: 4, fill: red), as: .png), forType: .png)
         #expect(setup.controller.addLayer(from: pasteboard))
         #expect(setup.names == ["Layer 1", "Background"])
+        #expect(setup.area(of: red).width == 6 && setup.area(of: red).height == 4)
+        #expect(setup.tools.status.isTransforming, "even though it fits")
+        #expect(setup.tools.cancelPending() && setup.names == ["Background"] && !setup.undo.canUndo)
+
+        #expect(setup.controller.addLayer(from: pasteboard) && setup.tools.confirmPending())
         #expect(setup.area(of: red).width == 6 && setup.area(of: red).height == 4)
         setup.undo.undo()
         #expect(setup.names == ["Background"])

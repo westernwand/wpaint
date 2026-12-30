@@ -14,9 +14,30 @@ extension Bitmap {
     public mutating func floodFill(
         from start: PixelPoint, with paint: Paint, tolerance: Int = 0
     ) -> PixelRect {
-        guard bounds.contains(start) else { return .empty }
         if paint.effect == .erase && paint.preservesAlpha { return .empty }
+        guard let (filled, area) = similarPixels(from: start, tolerance: tolerance) else { return .empty }
+        let width = width
+        withMutablePixels { pixels in
+            for y in area.y..<area.maxY {
+                for i in (y * width + area.x)..<(y * width + area.maxX) where filled[i] {
+                    pixels[i] = paint.replacing(pixels[i])
+                }
+            }
+        }
+        return area
+    }
 
+    /// The pixels that `floodFill` would fill, or nil if `start` is outside the bitmap.
+    public func floodRegion(from start: PixelPoint, tolerance: Int = 0) -> PixelRegion? {
+        similarPixels(from: start, tolerance: tolerance).flatMap {
+            PixelRegion(mask: $0.mask, width: width, area: $0.area)
+        }
+    }
+
+    /// Marks every pixel of the bitmap that belongs. `area` is the smallest rectangle
+    /// around them.
+    private func similarPixels(from start: PixelPoint, tolerance: Int) -> (mask: [Bool], area: PixelRect)? {
+        guard bounds.contains(start) else { return nil }
         let target = self[start.x, start.y]
         let width = width, height = height
         let tolerance = min(max(tolerance, 0), 255)
@@ -51,14 +72,7 @@ extension Bitmap {
             }
         }
 
-        withMutablePixels { pixels in
-            for y in area.y..<area.maxY {
-                for i in (y * width + area.x)..<(y * width + area.maxX) where filled[i] {
-                    pixels[i] = paint.replacing(pixels[i])
-                }
-            }
-        }
-        return area
+        return (filled, area)
     }
 }
 

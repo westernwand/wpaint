@@ -12,6 +12,7 @@ extension DocumentWindowController {
     @objc func deleteLayer(_ sender: Any?) { layers.delete() }
     @objc func toggleLayerVisibility(_ sender: Any?) { layers.toggleVisibility(of: layers.activeID) }
     @objc func toggleLayerLock(_ sender: Any?) { layers.toggleLock(of: layers.activeID) }
+    @objc func toggleTransparencyLock(_ sender: Any?) { layers.toggleTransparencyLock() }
     @objc func moveLayerUp(_ sender: Any?) { layers.move(by: 1) }
     @objc func moveLayerDown(_ sender: Any?) { layers.move(by: -1) }
     @objc func mergeDown(_ sender: Any?) { layers.mergeDown() }
@@ -40,7 +41,7 @@ extension DocumentWindowController {
     /// Adds a copied image as a layer in the middle of what is visible.
     func addLayer(from pasteboard: NSPasteboard) -> Bool {
         guard let pixels = CanvasView.pixels(on: pasteboard) else { return false }
-        layers.add(pixels, centeredAt: visibleCenter, as: "Paste as New Layer")
+        layers.add(pixels, centeredAt: visibleCenter, as: "Paste as New Layer", transforming: true)
         return true
     }
 
@@ -85,6 +86,9 @@ extension DocumentWindowController {
         case #selector(toggleLayerLock):
             item.title = row?.isLocked == true ? "Unlock Layer" : "Lock Layer"
             return true
+        case #selector(toggleTransparencyLock):
+            item.state = row?.locksTransparency == true ? .on : .off
+            return row?.isLocked == false
         case #selector(moveLayerUp): return layers.canMove(by: 1)
         case #selector(moveLayerDown): return layers.canMove(by: -1)
         case #selector(mergeDown): return layers.canMergeDown

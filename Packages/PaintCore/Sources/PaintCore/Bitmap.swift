@@ -65,14 +65,19 @@ public struct Bitmap: Equatable, Sendable {
     }
 
     /// Draws another bitmap with its top-left corner at a position, and returns the
-    /// area it covered.
+    /// area it covered. It can leave every pixel as transparent or solid as it was.
     @discardableResult
-    public mutating func stamp(_ other: Bitmap, at origin: PixelPoint) -> PixelRect {
+    public mutating func stamp(
+        _ other: Bitmap, at origin: PixelPoint, preservesAlpha: Bool = false
+    ) -> PixelRect {
         let area = PixelRect(x: origin.x, y: origin.y, width: other.width, height: other.height)
             .intersection(bounds)
         guard !area.isEmpty else { return .empty }
         let image = other.makeImage()
-        draw { LayerTransform(x: Double(origin.x), y: Double(origin.y)).draw(image, in: $0) }
+        draw { context in
+            if preservesAlpha { context.setBlendMode(.sourceAtop) }
+            LayerTransform(x: Double(origin.x), y: Double(origin.y)).draw(image, in: context)
+        }
         return area
     }
 

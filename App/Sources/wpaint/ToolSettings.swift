@@ -12,11 +12,16 @@ final class ToolSettings {
 
     static let widths = 1...50
     static let toolWillChange = Notification.Name("ToolSettings.toolWillChange")
+    /// The new tool, in that notification.
+    static let newToolKey = "tool"
 
     var tool = Tool.brush {
         willSet {
             // Lets each canvas finish what the old tool was doing.
-            if newValue != tool { NotificationCenter.default.post(name: Self.toolWillChange, object: self) }
+            if newValue != tool {
+                NotificationCenter.default.post(
+                    name: Self.toolWillChange, object: self, userInfo: [Self.newToolKey: newValue])
+            }
         }
     }
     var foreground = Pixel.black
@@ -32,6 +37,8 @@ final class ToolSettings {
     var curveBends = 2
     /// How different a colour can be and still be filled, from 0 to 255.
     var tolerance = 0
+    /// The same for the Flood Selection tool.
+    var selectionTolerance = 0
     /// How Free Transform picks colours when it scales or rotates.
     var resampling = Resampling.smooth
     /// Where the eyedropper looks.

@@ -7,6 +7,7 @@ A simple paint app for macOS, written in Swift. It's a spiritual successor to [P
 ## Features
 
 - The original's tools: brush, eraser, line, curve, shapes, fill, airbrush, eyedropper, text and selection.
+- Selections by rectangle or by color, which can be inverted, moved, scaled and turned.
 - Layers with opacity and blend modes, kept out of the way until you need them.
 - Real transparency throughout.
 - Layered project files, made of ordinary PNG images and a small JSON file.

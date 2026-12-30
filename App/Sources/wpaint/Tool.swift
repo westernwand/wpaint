@@ -5,7 +5,7 @@ import AppKit
 
 /// The tools in the palette, in the order they appear.
 enum Tool: String, CaseIterable, Identifiable {
-    case selection, brush, eraser, airbrush, fill, eyedropper
+    case selection, floodSelection, brush, eraser, airbrush, fill, eyedropper
     case line, curve, rectangle, roundedRectangle, ellipse, text, zoom
 
     var id: Self { self }
@@ -13,6 +13,7 @@ enum Tool: String, CaseIterable, Identifiable {
     var name: String {
         switch self {
         case .selection: "Selection"
+        case .floodSelection: "Flood Selection"
         case .brush: "Brush"
         case .eraser: "Eraser"
         case .airbrush: "Airbrush"
@@ -28,13 +29,19 @@ enum Tool: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbolName: String {
+    var icon: NSImage {
+        symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } ?? .paintBucket
+    }
+
+    /// Nil for the tool that has its own icon.
+    var symbolName: String? {
         switch self {
         case .selection: "rectangle.dashed"
+        case .floodSelection: "wand.and.sparkles"
         case .brush: "paintbrush.pointed"
         case .eraser: "eraser"
         case .airbrush: "aqi.medium"
-        case .fill: "drop.fill"
+        case .fill: nil
         case .eyedropper: "eyedropper"
         case .line: "line.diagonal"
         case .curve: "point.topleft.down.to.point.bottomright.curvepath"
@@ -50,6 +57,7 @@ enum Tool: String, CaseIterable, Identifiable {
     var key: Character {
         switch self {
         case .selection: "s"
+        case .floodSelection: "w"
         case .brush: "b"
         case .eraser: "e"
         case .airbrush: "a"
@@ -68,9 +76,11 @@ enum Tool: String, CaseIterable, Identifiable {
     var usesWidth: Bool {
         switch self {
         case .brush, .eraser, .airbrush, .line, .curve, .rectangle, .roundedRectangle, .ellipse: true
-        case .selection, .fill, .eyedropper, .text, .zoom: false
+        case .selection, .floodSelection, .fill, .eyedropper, .text, .zoom: false
         }
     }
+
+    var selects: Bool { self == .selection || self == .floodSelection }
 
     var usesFillStyle: Bool { self == .rectangle || self == .roundedRectangle || self == .ellipse }
 

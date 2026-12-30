@@ -19,6 +19,9 @@ public struct Layer: Identifiable, Equatable, Sendable {
     public var isVisible: Bool
     /// Tools and commands must leave a locked layer alone. The model only records this.
     public var isLocked: Bool
+    /// Tools only paint where the layer already has something, and can't erase it. The
+    /// model only records this too.
+    public var locksTransparency: Bool
 
     /// From 0 (invisible) to 1. Values outside that range are limited to it.
     public var opacity: Double {
@@ -33,7 +36,8 @@ public struct Layer: Identifiable, Equatable, Sendable {
         opacity: Double = 1,
         blendMode: BlendMode = .normal,
         isVisible: Bool = true,
-        isLocked: Bool = false
+        isLocked: Bool = false,
+        locksTransparency: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -43,6 +47,7 @@ public struct Layer: Identifiable, Equatable, Sendable {
         self.blendMode = blendMode
         self.isVisible = isVisible
         self.isLocked = isLocked
+        self.locksTransparency = locksTransparency
     }
 
     /// The layer as pixels, before its transform is applied.
@@ -91,7 +96,8 @@ public struct Layer: Identifiable, Equatable, Sendable {
     public func duplicated(name: String) -> Layer {
         Layer(
             name: name, content: content, transform: transform, opacity: opacity,
-            blendMode: blendMode, isVisible: isVisible, isLocked: isLocked)
+            blendMode: blendMode, isVisible: isVisible, isLocked: isLocked,
+            locksTransparency: locksTransparency)
     }
 
     private static func limitedOpacity(_ value: Double) -> Double {

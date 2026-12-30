@@ -59,11 +59,11 @@ extension DocumentWindowController {
         canvas.tools.finishPending()
         let layer = image.contents.activeLayer
         guard layer.isVisible, !layer.isLocked else { return NSSound.beep() }
-        let area = canvas.tools.selection?.area ?? layer.bitmap.bounds
+        let parts = canvas.tools.selection?.region.parts ?? [layer.bitmap.bounds]
         image.perform("Invert Colors") { document in
             document.draw { bitmap in
-                bitmap.invertColors(in: area)
-                return area
+                for part in parts { bitmap.invertColors(in: part) }
+                return parts.reduce(.empty) { $0.union($1) }
             }
         }
     }

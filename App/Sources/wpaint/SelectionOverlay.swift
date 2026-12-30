@@ -29,18 +29,13 @@ final class SelectionOverlay: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// Outlines a shape given by its corners, or hides the outline.
-    func show(_ corners: [CGPoint]?, zoom: CGFloat) {
-        guard let corners, let first = corners.first else {
+    /// Shows an outline, or hides it. A plain one has no moving dashes.
+    func show(_ path: CGPath?, zoom: CGFloat, isPlain: Bool = false) {
+        guard let path else {
             isHidden = true
             dark.removeAllAnimations()
             return
         }
-        let path = CGMutablePath()
-        path.move(to: first)
-        for corner in corners.dropFirst() { path.addLine(to: corner) }
-        path.closeSubpath()
-
         // One point wide on screen at every zoom level.
         let width = 1 / zoom, dash = 4 / zoom
         let scale = (window?.backingScaleFactor ?? 2) * max(zoom, 1)
@@ -48,6 +43,12 @@ final class SelectionOverlay: NSView {
             shape.path = path
             shape.lineWidth = width
             shape.contentsScale = scale
+        }
+        guard !isPlain else {
+            dark.lineDashPattern = nil
+            dark.removeAllAnimations()
+            isHidden = false
+            return
         }
         let dashChanged = dark.lineDashPattern?.first?.doubleValue != dash
         dark.lineDashPattern = [dash as NSNumber, dash as NSNumber]

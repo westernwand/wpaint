@@ -142,6 +142,9 @@ private struct ProjectDescription: Codable {
         var blendMode: String
         var isVisible: Bool
         var isLocked: Bool
+        /// Missing when it's off, and in files from before version 0.2. Older versions of
+        /// the app ignore it.
+        var locksTransparency: Bool?
 
         init(_ layer: Layer) {
             // JSON can't hold infinity or NaN, and refusing to save would be worse.
@@ -160,6 +163,7 @@ private struct ProjectDescription: Codable {
             blendMode = layer.blendMode.rawValue
             isVisible = layer.isVisible
             isLocked = layer.isLocked
+            locksTransparency = layer.locksTransparency ? true : nil
         }
 
         func layer(_ bitmap: Bitmap) -> Layer {
@@ -169,7 +173,7 @@ private struct ProjectDescription: Codable {
                     x: x, y: y, scaleX: scaleX, scaleY: scaleY, rotation: rotation,
                     resampling: Resampling(rawValue: resampling) ?? .nearest),
                 opacity: opacity, blendMode: BlendMode(rawValue: blendMode) ?? .normal,
-                isVisible: isVisible, isLocked: isLocked)
+                isVisible: isVisible, isLocked: isLocked, locksTransparency: locksTransparency ?? false)
         }
     }
 
