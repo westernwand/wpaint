@@ -159,11 +159,18 @@ private func isClose(_ a: PixelRect, _ b: PixelRect, by limit: Int = 2) -> Bool 
 }
 
 @Test func hugeTextStaysWithinTheLimits() {
-    let layer = textLayer("Huge", size: 10_000, x: -500, y: -500)
-    var larger = layer
-    larger.transformText(by: CGAffineTransform(scaleX: 50, y: 50))
-    for layer in [layer, larger] { #expect(layer.bitmap.size.isSupported) }
-    #expect(larger.textPosition == PixelPoint(x: -25_000, y: -25_000))
+    // Wide but low, so that it's quick to draw.
+    var layer = textLayer("Huge", x: -1, y: 10)
+    layer.transformText(by: CGAffineTransform(scaleX: 1000, y: 1))
+    #expect(layer.bitmap.size.isSupported && layer.bitmap.width > 20_000)
+    #expect(layer.canvasBounds.x >= 0, "it starts where the canvas does")
+    #expect(layer.textPosition == PixelPoint(x: -1000, y: 10))
+
+    let area = PixelRect(x: -100, y: -100, width: 1_000_000, height: 1_000_000)
+    let limited = RenderedText.limited(area, at: PixelPoint(x: -50, y: -70))
+    #expect(PixelSize(width: limited.width, height: limited.height).isSupported)
+    #expect(limited.x == 50 && limited.y == 70)
+    #expect(RenderedText.limited(area, at: PixelPoint(x: 5_000, y: 5_000)).x == -100)
 }
 
 @Test func missingFontsKeepTheirName() throws {

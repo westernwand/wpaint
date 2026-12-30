@@ -32,11 +32,7 @@ public struct RenderedText: Equatable, Sendable {
                 width: CGFloat(area.width) + 2 * reach, height: CGFloat(area.height) + 2 * reach).limited))
         }
         area = PixelRect(x: area.x - 2, y: area.y - 2, width: area.width + 4, height: area.height + 4)
-        if !PixelSize(width: area.width, height: area.height).isSupported {
-            let side = 30_000
-            area = area.intersection(PixelRect(x: -position.x, y: -position.y, width: side, height: side))
-            area.height = min(area.height, (1 << 28) / max(area.width, 1))
-        }
+        area = Self.limited(area, at: position)
 
         var pixels = Bitmap(width: max(area.width, 1), height: max(area.height, 1))
         if !area.isEmpty {
@@ -55,7 +51,36 @@ public struct RenderedText: Equatable, Sendable {
     }
 }
 
+extension RenderedText {
+    /// The part of an area, measured from the text's origin, that fits in one bitmap. If not
+    /// everything does, it starts at the canvas's top-left corner.
+    static func limited(_ area: PixelRect, at position: PixelPoint) -> PixelRect {
+        if PixelSize(width: area.width, height: area.height).isSupported { return area }
+        let side = 30_000
+        var result = area.intersection(PixelRect(x: -position.x, y: -position.y, width: side, height: side))
+        result.height = min(result.height, (1 << 28) / max(result.width, 1))
+        return result
+    }
+
+    /// Text as it was drawn before, which this Mac may not have the fonts for.
+    init(saved text: TextContent, bitmap: Bitmap, anchor: PixelPoint, frame: CGSize) {
+        self.text = text
+        self.bitmap = bitmap
+        self.anchor = anchor
+        self.frame = frame
+    }
+}
+
 extension TextContent {
+    /// The fonts that aren't installed. Drawing the text again replaces them.
+    public var missingFonts: [String] {
+        Set(runs.map(\.style.fontName)).filter { name in
+            let font = CTFontCreateWithName(name as CFString, 12, nil)
+            return ![CTFontCopyPostScriptName(font), CTFontCopyFullName(font), CTFontCopyFamilyName(font)]
+                .contains { ($0 as String).caseInsensitiveCompare(name) == .orderedSame }
+        }.sorted()
+    }
+
     /// How much larger the text is drawn than its own measurements.
     fileprivate var scale: Double {
         sqrt(abs(orientation.a * orientation.d - orientation.b * orientation.c))
@@ -282,6 +307,12 @@ extension Layer {
     /// The text's origin moves to the nearest whole pixel.
     public mutating func transformText(by change: CGAffineTransform) {
         guard var text, let position = textPosition else { return }
+        if (change.a, change.b, change.c, change.d) == (1, 0, 0, 1) {
+            // Moving text doesn't need its fonts.
+            let moved = PixelPoint(limiting: CGPoint(x: position.x, y: position.y).applying(change))
+            transform = transform.moved(x: Double(moved.x - position.x), y: Double(moved.y - position.y))
+            return
+        }
         text.orientation = text.orientation.concatenating(change)
         place(text, at: PixelPoint(limiting: CGPoint(x: position.x, y: position.y).applying(change)))
     }

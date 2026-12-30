@@ -183,7 +183,7 @@ private func project(editing edit: (inout [String: Any]) -> Void) throws -> File
 }
 
 @Test func projectsFromNewerVersionsAreRefused() throws {
-    let newer = try project { $0 = ["formatVersion": 2, "somethingNew": true] }
+    let newer = try project { $0 = ["formatVersion": 3, "somethingNew": true] }
     #expect(throws: FileError.newerVersion) { try ProjectFile().read(newer) }
 }
 

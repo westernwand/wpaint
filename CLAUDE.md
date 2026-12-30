@@ -39,10 +39,11 @@ Everything must build and test with the Command Line Tools alone (Swift 6.4, mac
 ## How the app works
 ### Files
 - `.wpaint` is a folder that macOS shows as one file:
-  - `document.json`: format version, canvas size, and each layer's properties.
+  - `document.json`: format version, canvas size, and each layer's properties and editable text.
   - `layers/<layer ID>.png`: each layer's own pixels, before its transform.
   - `preview.png`: the flattened image, so the work can be recovered without the app.
-- Saving rewrites only the layers that changed. Files from a newer format version are refused, not opened with parts missing.
+- Saving rewrites only the layers that changed. Files from a newer format version are refused, not opened with parts missing. Each file gets the oldest version that can hold it: 2 with text layers, otherwise 1.
+- Opening a file shows text as its saved pixels, so it looks the same without its fonts.
 - Files change only when the user saves. There is no autosave or Versions, only a hidden copy of unsaved changes in case of a crash.
 - Every other format, including `.ora`, opens as a new, untitled project and is written only by Export. Saving can then never flatten layers into the original file.
 - `.ora` stores only a whole-pixel position per layer, so export applies scale and rotation to the pixels.

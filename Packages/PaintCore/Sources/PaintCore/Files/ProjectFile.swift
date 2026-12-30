@@ -7,7 +7,7 @@ import Foundation
 ///
 /// A project is a package: a folder that macOS shows as one file.
 ///
-///     document.json          the canvas and each layer's properties
+///     document.json          the canvas, and each layer's properties and text
 ///     layers/<layer ID>.png  each layer's own pixels, before its transform
 ///     preview.png            the flattened image
 ///
@@ -15,7 +15,13 @@ import Foundation
 /// wrote, so that saving again only encodes the layers that changed.
 public final class ProjectFile {
     /// Raise this when older versions of the app would misread new files.
-    static let formatVersion = 1
+    static let formatVersion = 2
+
+    /// The oldest format that can hold a document, so that older versions of the app can
+    /// open whatever they understand. Version 2 added text layers, in wpaint 0.3.
+    static func formatVersion(for document: PaintDocument) -> Int {
+        document.layers.contains { $0.text != nil } ? 2 : 1
+    }
 
     private static let documentName = "document.json"
     private static let layersName = "layers"
@@ -93,6 +99,9 @@ public final class ProjectFile {
                 throw FileError.damaged("the layer “\(entry.name)”")
             }
             read[entry.id] = (bitmap, file)
+            guard (entry.kind == .text) == (entry.text != nil) else {
+                throw FileError.damaged("the layer “\(entry.name)”")
+            }
             return entry.layer(bitmap)
         }
         guard var document = PaintDocument(size: description.canvas.size, layers: layers) else {
@@ -124,7 +133,7 @@ private struct ProjectDescription: Codable {
     }
 
     enum Kind: String, Codable {
-        case raster
+        case raster, text
     }
 
     struct LayerEntry: Codable {
@@ -145,13 +154,14 @@ private struct ProjectDescription: Codable {
         /// Missing when it's off, and in files from before version 0.2. Older versions of
         /// the app ignore it.
         var locksTransparency: Bool?
+        /// Only for text layers.
+        var text: TextDescription?
 
         init(_ layer: Layer) {
             // JSON can't hold infinity or NaN, and refusing to save would be worse.
             func finite(_ value: Double, or other: Double) -> Double { value.isFinite ? value : other }
             let transform = layer.transform
             id = layer.id
-            kind = .raster
             name = layer.name
             x = finite(transform.x, or: 0)
             y = finite(transform.y, or: 0)
@@ -164,11 +174,15 @@ private struct ProjectDescription: Codable {
             isVisible = layer.isVisible
             isLocked = layer.isLocked
             locksTransparency = layer.locksTransparency ? true : nil
+            switch layer.content {
+            case .raster: kind = .raster
+            case .text(let rendered): (kind, text) = (.text, TextDescription(rendered))
+            }
         }
 
         func layer(_ bitmap: Bitmap) -> Layer {
             Layer(
-                id: id, name: name, content: .raster(bitmap),
+                id: id, name: name, content: text.map { .text($0.rendered(bitmap)) } ?? .raster(bitmap),
                 transform: LayerTransform(
                     x: x, y: y, scaleX: scaleX, scaleY: scaleY, rotation: rotation,
                     resampling: Resampling(rawValue: resampling) ?? .nearest),
@@ -184,7 +198,7 @@ private struct ProjectDescription: Codable {
     var layers: [LayerEntry]
 
     init(_ document: PaintDocument) {
-        formatVersion = ProjectFile.formatVersion
+        formatVersion = ProjectFile.formatVersion(for: document)
         canvas = Canvas(width: document.size.width, height: document.size.height)
         activeLayer = document.activeLayerID
         layers = document.layers.map(LayerEntry.init)
