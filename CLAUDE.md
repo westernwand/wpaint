@@ -65,6 +65,8 @@ Everything must build and test with the Command Line Tools alone (Swift 6.4, mac
 - The text box uses TextKit 1, because its lines match how Core Text draws them. TextKit 2's don't.
 - Drawing, erasing, cutting and moving a selection beep on a text layer, until Layer > Rasterize Layer. Pasting there makes a new layer.
 - Free Transform stretches a text layer's pixels while dragging, and draws the text again at the end.
+- The text inspector is in the tool strip while a text layer is active. While typing, it changes the selected letters, or all of them if none are selected. Quick changes of the same kind join into one undo step.
+- The text box can't show outlines, shadows or hard edges. They appear when the text is finished.
 - Ask before anything replaces a missing font.
 - Lock Transparency affects painting and erasing. Moving, transforming, pasting and merging still work.
 - Image-wide changes include hidden and locked layers. Making the canvas smaller keeps what is outside it, and cropping discards it.

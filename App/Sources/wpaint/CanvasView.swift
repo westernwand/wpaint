@@ -37,6 +37,10 @@ final class CanvasView: NSView, NSMenuItemValidation {
             self?.updateTextEditor()
         }
         tools.zoomLevel = { [weak self] in self?.zoom ?? 1 }
+        tools.onTextOptionEntered = { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(tools.textEditor?.textView ?? self)
+        }
         tools.askAboutFonts = { [weak self] in self?.askAboutFonts($0, answer: $1) }
         tools.zoom = { [weak self] zoomIn, point in
             (self?.enclosingScrollView as? CanvasScrollView)?.stepZoom(zoomIn: zoomIn, around: point)
@@ -439,7 +443,8 @@ final class CanvasView: NSView, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(undo):
-            item.title = tools.hasPendingWork ? "Undo" : document.undoManager?.undoMenuItemTitle ?? "Undo"
+            item.title = tools.adjustmentName.map { "Undo \($0)" }
+                ?? (tools.hasPendingWork ? "Undo" : document.undoManager?.undoMenuItemTitle ?? "Undo")
             return tools.hasPendingWork || document.undoManager?.canUndo == true
         case #selector(redo):
             item.title = document.undoManager?.redoMenuItemTitle ?? "Redo"

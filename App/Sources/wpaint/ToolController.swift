@@ -76,6 +76,9 @@ final class ToolController {
         case curve(Curve)
         case text(Typing)
         case transform(Transforming)
+        /// The text inspector is changing a layer. Further changes of the same kind join the
+        /// step, until a moment has passed or something else happens.
+        case adjust(Layer.ID, name: String)
     }
 
     private let document: ImageDocument
@@ -96,8 +99,10 @@ final class ToolController {
             let isTyping = textEditor != nil
             if status.isTyping != isTyping { status.isTyping = isTyping }
             onPendingChange?()
+            refreshTextStatus()
         }
     }
+    private var adjustmentTimer: Timer?
     private var preview: Preview?
     /// The last text layer that `selectionLayer` turned into pixels.
     private var textPixels: (text: Layer, canvas: PixelSize, pixels: Layer)?
@@ -111,6 +116,8 @@ final class ToolController {
     /// The canvas's zoom level, so that points are as easy to grab at every size.
     var zoomLevel: (() -> CGFloat)?
     let status = ToolStatus()
+    /// Called after a number was typed into the text inspector.
+    var onTextOptionEntered: (() -> Void)?
     /// Asks whether fonts that this Mac doesn't have may be replaced.
     var askAboutFonts: ((_ names: [String], _ answer: @escaping (Bool) -> Void) -> Void)?
     /// Zooms in or out around a canvas position.
@@ -137,6 +144,7 @@ final class ToolController {
 
     /// Returns false if the tool can't be used here.
     func mouseDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+        finishAdjusting()
         // Holding Option swaps the two colours, as in the original.
         let isSwapped = modifiers.contains(.option)
         let primary = isSwapped ? settings.background : settings.foreground
@@ -424,6 +432,7 @@ final class ToolController {
         let editor = TextEditor(layer, text, style: style)
         editor.textView.onFinish = { [weak self] in self?.finishPending() }
         editor.textView.onCancel = { [weak self] in self?.cancelPending() }
+        editor.onChange = { [weak self] in self?.refreshTextStatus() }
         pending = .text(Typing(editor: editor, layer: layer.id, isNew: isNew, start: editor.content))
     }
 
@@ -444,6 +453,92 @@ final class ToolController {
             }
             if let style = text.runs.last?.style { settings.textStyle = style }
         }
+        document.endStep()
+    }
+
+    // MARK: Text inspector
+
+    /// Tells the inspector what the active text looks like now.
+    func refreshTextStatus() {
+        let layer = document.contents.activeLayer
+        var new: TextInspector.Contents?
+        if let editor = textEditor {
+            let text = editor.content
+            new = .init(text: text, style: editor.chosenStyle, isLocked: false)
+        } else if let text = layer.text {
+            new = .init(text: text, style: text.runs.first?.style ?? settings.textStyle, isLocked: layer.isLocked)
+        }
+        // The words don't matter to it.
+        new?.text.runs = []
+        if status.text != new { status.text = new }
+    }
+
+    /// How wide the active text is, for a box that fits it.
+    var textWidth: Double {
+        let text = textEditor?.content ?? document.contents.activeLayer.text
+        return max((text?.measured.size.width ?? 0).rounded(.up), 20)
+    }
+
+    /// Changes the look of the active text, apart from its letters' styles.
+    func changeText(_ name: String, _ change: (inout TextContent) -> Void) {
+        if let textEditor { return textEditor.changeSettings(name, change) }
+        adjust(name, change)
+    }
+
+    /// Changes the style of the selected letters, or of all of them.
+    func changeTextStyle(_ name: String, _ change: (inout TextContent.Style) -> Void) {
+        if let textEditor { return textEditor.changeStyle(change) }
+        adjust(name) { text in
+            for i in text.runs.indices { change(&text.runs[i].style) }
+        }
+    }
+
+    private func adjust(_ name: String, _ change: (inout TextContent) -> Void) {
+        let layer = document.contents.activeLayer
+        guard var text = layer.text, !layer.isLocked else { return }
+        change(&text)
+        guard text != layer.text else { return }
+        let missing = text.missingFonts
+        guard !missing.isEmpty, let askAboutFonts else { return show(text, on: layer.id, name) }
+        finishPending()
+        askAboutFonts(missing) { [weak self] isAllowed in
+            guard let self, isAllowed, document.contents.activeLayer == layer else { return }
+            // From now on they really are the other fonts, so there is nothing left to ask.
+            for i in text.runs.indices { text.runs[i].style.replaceMissingFont() }
+            show(text, on: layer.id, name)
+        }
+    }
+
+    private func show(_ text: TextContent, on id: Layer.ID, _ name: String) {
+        if case .adjust(id, name) = pending {} else {
+            finishPending()
+            selection = nil
+            document.beginStep(name)
+            pending = .adjust(id, name: name)
+        }
+        document.updateLayer(id) { $0.setText(text) }
+        if let style = text.runs.last?.style { settings.textStyle = style }
+        refreshTextStatus()
+        adjustmentTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.8, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finishAdjusting() }
+        }
+        // Dragging a slider doesn't stop this one, so a pause in a drag ends the step too.
+        RunLoop.main.add(timer, forMode: .common)
+        adjustmentTimer = timer
+    }
+
+    /// The inspector's change that can still go on, for the Undo menu.
+    var adjustmentName: String? {
+        if case .adjust(_, let name) = pending { name } else { nil }
+    }
+
+    /// Makes the inspector's last change an undo step of its own.
+    func finishAdjusting() {
+        guard adjustmentName != nil else { return }
+        adjustmentTimer?.invalidate()
+        adjustmentTimer = nil
+        pending = nil
         document.endStep()
     }
 
@@ -494,7 +589,7 @@ final class ToolController {
             onPendingChange?()
         case .transform(let state):
             show(state.transform)
-        case .text, nil:
+        case .text, .adjust, nil:
             break
         }
     }
@@ -659,7 +754,8 @@ final class ToolController {
         case .curve, .transform, .text:
             finishPending()
             return true
-        case nil:
+        case .adjust, nil:
+            finishAdjusting()
             return false
         }
     }
@@ -680,6 +776,8 @@ final class ToolController {
             let text = typing.editor.content
             pending = nil
             apply(typing, text)
+        case .adjust:
+            finishAdjusting()
         case nil:
             break
         }
@@ -690,6 +788,8 @@ final class ToolController {
     /// Abandons a curve, transform or text that isn't finished. Returns false if there was none.
     @discardableResult
     func cancelPending() -> Bool {
+        // What the inspector did is already finished, as far as the user knows.
+        finishAdjusting()
         guard let pending else { return false }
         self.pending = nil
         preview = nil
@@ -862,6 +962,8 @@ final class ToolStatus {
     fileprivate(set) var isTransforming = false
     fileprivate(set) var isTransformingText = false
     fileprivate(set) var isTyping = false
+    /// The active text, if there is any.
+    fileprivate(set) var text: TextInspector.Contents?
 }
 
 extension Layer {
@@ -873,6 +975,14 @@ extension Layer {
 extension CGRect {
     fileprivate init(from a: CGPoint, to b: CGPoint) {
         self.init(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+}
+
+extension TextContent.Style {
+    /// Takes the font that is drawn instead of one that isn't installed.
+    fileprivate mutating func replaceMissingFont() {
+        guard !TextContent("", self).missingFonts.isEmpty else { return }
+        fontName = (CTFontCreateWithName(fontName as CFString, fontSize, nil) as NSFont).fontName
     }
 }
 

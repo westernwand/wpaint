@@ -9,9 +9,13 @@ import PaintCore
 final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
     let textView: TypingView
     /// Everything about the text except its words and their styles.
-    private let settings: TextContent
+    private var settings: TextContent
     private let scale: CGSize
-    private let paragraph: NSParagraphStyle
+    private var paragraph: NSParagraphStyle
+    /// Called when the text, its look or what is selected changes.
+    var onChange: (() -> Void)?
+    /// The last change to `settings`, to undo a drag of a slider in one go.
+    private var lastChange: (name: String, time: Date)?
     private var corner = CGPoint.zero
     /// Space between the text and the box, on the canvas.
     private static let margin: CGFloat = 3
@@ -22,16 +26,7 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
         let turn = text.orientation
         let across = hypot(turn.a, turn.b)
         scale = CGSize(width: across, height: abs(turn.a * turn.d - turn.b * turn.c) / across)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = switch text.alignment {
-        case .natural: .natural
-        case .left: .left
-        case .center: .center
-        case .right: .right
-        case .justified: .justified
-        }
-        paragraph.lineHeightMultiple = text.lineSpacing
-        self.paragraph = paragraph
+        paragraph = text.paragraphStyle
 
         // This kind of layout puts lines where the finished text has them. The newer one,
         // which text views use by default, doesn't.
@@ -86,6 +81,68 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
 
     /// The font and colour of whatever is typed next.
     var typingStyle: TextContent.Style { TextContent.Style(textView.typingAttributes) }
+
+    /// The style of the first letter that `changeStyle` would affect.
+    var chosenStyle: TextContent.Style {
+        guard let storage = textView.textStorage, storage.length > 0 else { return typingStyle }
+        let range = textView.selectedRange()
+        return TextContent.Style(storage.attributes(at: range.length > 0 ? range.location : 0, effectiveRange: nil))
+    }
+
+    /// Changes the selected text, or all of it if none is selected.
+    func changeStyle(_ change: (inout TextContent.Style) -> Void) {
+        func changed(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+            var style = TextContent.Style(attributes)
+            change(&style)
+            return style.attributes(paragraph)
+        }
+        guard let storage = textView.textStorage else { return }
+        let selected = textView.selectedRange()
+        let range = selected.length > 0 ? selected : NSRange(location: 0, length: storage.length)
+        let typing = changed(textView.typingAttributes)
+        if range.length > 0, textView.shouldChangeText(in: range, replacementString: nil) {
+            storage.beginEditing()
+            storage.enumerateAttributes(in: range) { attributes, range, _ in
+                storage.setAttributes(changed(attributes), range: range)
+            }
+            storage.endEditing()
+            textView.didChangeText()
+        }
+        textView.typingAttributes = typing
+        updateLayout()
+        onChange?()
+    }
+
+    /// Changes anything but the words and their styles.
+    func changeSettings(_ name: String, _ change: (inout TextContent) -> Void) {
+        var new = settings
+        change(&new)
+        guard new != settings else { return }
+        let isSameDrag = lastChange.map { $0.name == name && $0.time.timeIntervalSinceNow > -0.8 } ?? false
+        if !isSameDrag { registerUndo(to: settings, name) }
+        lastChange = (name, .now)
+        show(new)
+    }
+
+    private func registerUndo(to old: TextContent, _ name: String) {
+        textView.undoManager?.registerUndo(withTarget: self) { editor in
+            editor.registerUndo(to: editor.settings, name)
+            editor.lastChange = nil
+            editor.show(old)
+        }
+        textView.undoManager?.setActionName(name)
+    }
+
+    private func show(_ new: TextContent) {
+        settings = new
+        paragraph = new.paragraphStyle
+        if let storage = textView.textStorage {
+            storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+        }
+        textView.typingAttributes[.paragraphStyle] = paragraph
+        updateLayout()
+        onChange?()
+    }
 
     /// Moves the cursor to a canvas position.
     func placeCursor(at point: CGPoint) {
@@ -153,7 +210,14 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
 
     // MARK: Changes
 
-    func textDidChange(_ notification: Notification) { updateLayout() }
+    func textDidChange(_ notification: Notification) {
+        updateLayout()
+        onChange?()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) { onChange?() }
+
+    func textViewDidChangeTypingAttributes(_ notification: Notification) { onChange?() }
 
     /// Keeps only what a text layer can have, so that pasted text looks the same here as it
     /// will on the canvas.
@@ -216,6 +280,12 @@ final class TypingView: NSTextView {
 
     override func cancelOperation(_ sender: Any?) { onCancel?() }
 
+    /// The Colors window tells the text about every colour, even one that is meant for
+    /// something else, such as the shadow. Then one of the window's colour buttons is active.
+    override func changeColor(_ sender: Any?) {
+        if window?.contentView?.hasActiveColorWell != true { super.changeColor(sender) }
+    }
+
     // Raised text is stored as its height. The usual commands store a number of steps
     // instead, which "Use Default" and older text wouldn't agree on.
 
@@ -273,7 +343,26 @@ extension TextContent.Style {
     }
 }
 
+extension NSView {
+    var hasActiveColorWell: Bool {
+        (self as? NSColorWell)?.isActive == true || subviews.contains(where: \.hasActiveColorWell)
+    }
+}
+
 extension TextContent {
+    fileprivate var paragraphStyle: NSParagraphStyle {
+        let result = NSMutableParagraphStyle()
+        result.alignment = switch alignment {
+        case .natural: .natural
+        case .left: .left
+        case .center: .center
+        case .right: .right
+        case .justified: .justified
+        }
+        result.lineHeightMultiple = lineSpacing
+        return result
+    }
+
     fileprivate var attributedString: NSAttributedString {
         let result = NSMutableAttributedString()
         for run in runs {

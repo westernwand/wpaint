@@ -62,6 +62,7 @@ final class LayersModel {
         }
         if new != rows { rows = new }
         if activeID != contents.activeLayerID { activeID = contents.activeLayerID }
+        tools.refreshTextStatus()
         canMergeDown = contents.canMergeDown(activeID)
         canMergeVisible = contents.canMergeVisible
         canFlatten = contents.canFlatten

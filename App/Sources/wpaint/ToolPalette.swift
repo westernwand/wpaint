@@ -24,11 +24,14 @@ struct ToolPalette: View {
                     transformOptions
                 } else {
                     options
+                    if let text = tools.status.text {
+                        Divider()
+                        TextInspector(contents: text, tools: tools)
+                    }
                 }
             }
             .padding(10)
         }
-        .scrollIndicators(.never)
         .frame(width: Self.width)
         .controlSize(.small)
         .onChange(of: settings.width) { tools.refreshPending() }
@@ -40,18 +43,16 @@ struct ToolPalette: View {
     private var textOptions: some View {
         VStack(alignment: .leading, spacing: 8) {
             if tools.status.isTyping {
-                Divider()
-                Text("Text").font(.headline)
-                Button("Fonts…") { NSFontManager.shared.orderFrontFontPanel(nil) }
-                    .help("Choose a font for the selected text (⌘T)")
-                Button("Done") { _ = tools.confirmPending() }
-                    .buttonStyle(.borderedProminent)
-                    .help("Keep the text (⌘Return)")
-                Button("Cancel") { tools.cancelPending() }
-                    .help("Leave the image as it was (Escape)")
+                HStack {
+                    Button("Done") { _ = tools.confirmPending() }
+                        .buttonStyle(.borderedProminent)
+                        .help("Keep the text (⌘Return)")
+                    Button("Cancel") { tools.cancelPending() }
+                        .help("Leave the image as it was (Escape)")
+                }
             }
             Text(tools.status.isTyping
-                ? "The Format menu has more styles. Click outside the text to finish."
+                ? "Click outside the text to finish. Its outline, shadow and hard edges only show then."
                 : "Click to type, or drag a box for text that wraps. Click text to edit it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

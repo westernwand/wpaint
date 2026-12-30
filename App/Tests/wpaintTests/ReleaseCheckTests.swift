@@ -316,7 +316,13 @@ struct ReleaseCheckTests {
             if i == 0 { typing.controller.canvas.tools.finishPending() }
         }
         typing.controller.scrollView.setZoom(2)
+        var styled = TextInspector.Contents(text: TextContent("Text"), style: .init(), isLocked: false)
+        styled.text.boxWidth = 120
+        styled.text.outline = .init(color: blue, width: 2)
+        styled.text.shadow = .init(color: .black, x: 3, y: 3, blur: 3)
         let windows: [(String, NSWindow)] = [
+            ("text-inspector", host(TextInspector(contents: styled, tools: setup.canvas.tools)
+                .padding(10).frame(width: ToolPalette.width).controlSize(.small))),
             ("window", window), ("typing", try #require(typing.controller.window)), ("new", host(newImage)),
             ("image-size", host(ResizeDialog(model: .init(kind: .image, original: small)) { _ in })),
             ("canvas-size", host(ResizeDialog(model: .init(kind: .canvas, original: small)) { _ in })),
