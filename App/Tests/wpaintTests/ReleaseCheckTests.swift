@@ -138,8 +138,8 @@ struct ReleaseCheckTests {
         pasteboard.writeObjects([web])
 
         func paste(_ type: NSPasteboard.PasteboardType) throws -> [NSAttributedString.Key: Any] {
-            let sheet = TextEntrySheet(color: red) { _ in }
-            let text = try #require(sheet.contentView?.descendants.compactMap { $0 as? NSTextView }.first)
+            let layer = Layer(name: "Text", text: TextContent("Text", .init(color: red)), at: PixelPoint(x: 0, y: 0))
+            let text = TextEditor(layer, try #require(layer.text), style: .init()).textView
             text.selectAll(nil)
             #expect(text.readSelection(from: pasteboard, type: type) && text.string == "Big link")
             return try #require(text.textStorage).attributes(at: 0, effectiveRange: nil)
@@ -305,14 +305,23 @@ struct ReleaseCheckTests {
         let window = try #require(setup.controller.window)
         let newImage = NewImageDialog(model: .init(choices: .init(), color: .white)) { _ in }
         func host(_ view: some View) -> NSWindow { NSWindow(contentViewController: NSHostingController(rootView: view)) }
+        // Finished text, and more being typed.
+        let typing = Setup(PaintDocument(size: PixelSize(width: 300, height: 200)), tool: .text)
+        for (i, words) in ["Finished text", "Being typed\nfjÅg 日本 🎨"].enumerated() {
+            let point = CGPoint(x: 40, y: 50 + i * 60)
+            #expect(typing.controller.canvas.tools.mouseDown(at: point))
+            typing.controller.canvas.tools.mouseUp()
+            let editor = try #require(typing.controller.canvas.tools.textEditor)
+            editor.textView.insertText(words, replacementRange: NSRange(location: 0, length: 0))
+            if i == 0 { typing.controller.canvas.tools.finishPending() }
+        }
+        typing.controller.scrollView.setZoom(2)
         let windows: [(String, NSWindow)] = [
-            ("window", window), ("new", host(newImage)),
+            ("window", window), ("typing", try #require(typing.controller.window)), ("new", host(newImage)),
             ("image-size", host(ResizeDialog(model: .init(kind: .image, original: small)) { _ in })),
             ("canvas-size", host(ResizeDialog(model: .init(kind: .canvas, original: small)) { _ in })),
             ("export", host(ExportOptionsView(options: ExportOptions(), layerCount: 2))),
             ("settings", SettingsView.makeWindow()),
-            ("text-black", TextEntrySheet(color: .black) { _ in }),
-            ("text-white", TextEntrySheet(color: .white) { _ in }),
         ]
         for (title, window) in windows {
             window.isReleasedWhenClosed = false

@@ -61,7 +61,11 @@ Everything must build and test with the Command Line Tools alone (Swift 6.4, mac
 - A selection can have any shape, but only covers what is on the canvas. Moving it leaves a transparent hole, not the background color.
 - "Leave out background color" matches the color exactly.
 - Everything pasted opens in Free Transform, as one undo step. Added image files only do if they are larger than the canvas.
-- Placed text becomes pixels.
+- The Text tool types into a text box over the canvas (`TextEditor`), and each text is its own layer. Anything that takes over finishes the text, and only Escape or Cancel drops it.
+- The text box uses TextKit 1, because its lines match how Core Text draws them. TextKit 2's don't.
+- Drawing, erasing, cutting and moving a selection beep on a text layer, until Layer > Rasterize Layer. Pasting there makes a new layer.
+- Free Transform stretches a text layer's pixels while dragging, and draws the text again at the end.
+- Ask before anything replaces a missing font.
 - Lock Transparency affects painting and erasing. Moving, transforming, pasting and merging still work.
 - Image-wide changes include hidden and locked layers. Making the canvas smaller keeps what is outside it, and cropping discards it.
 - Dropped from the original on purpose: the default file format, the number of undos, hiding the toolbox, the update check, moving to Applications, Find, Jump to Selection and Page Setup.

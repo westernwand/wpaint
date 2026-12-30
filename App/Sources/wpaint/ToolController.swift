@@ -36,13 +36,24 @@ final class ToolController {
         case start, end, bend(Int)
     }
 
-    /// Pixels that Free Transform has lifted off the layer.
+    /// A text box that is open on the canvas.
+    private struct Typing {
+        let editor: TextEditor
+        let layer: Layer.ID
+        let isNew: Bool
+        /// The text before any typing.
+        let start: TextContent
+    }
+
+    /// Pixels that Free Transform has lifted off the layer, or a whole text layer.
     private struct Transforming {
         var pixels: Bitmap
         /// Where they are on the canvas.
         var transform: LayerTransform
         /// To bring back if the transform is cancelled.
         var selection: Selection?
+        /// Text isn't lifted off. Its layer is transformed instead, and drawn again at the end.
+        var isText = false
     }
 
     /// What the mouse is doing while its button is down.
@@ -54,6 +65,8 @@ final class ToolController {
         case transform(TransformGrip, start: LayerTransform, from: CGPoint)
         case pickColor(forBackground: Bool)
         case select(from: PixelPoint)
+        /// Canvas positions, and the new text's colour.
+        case textBox(from: CGPoint, to: CGPoint, Pixel)
         /// The offset is from the selection's corner to the mouse.
         case move(dx: Int, dy: Int)
     }
@@ -61,23 +74,33 @@ final class ToolController {
     /// Something that carries on between clicks, inside an open undo step.
     private enum Pending {
         case curve(Curve)
-        case text(Bitmap)
+        case text(Typing)
         case transform(Transforming)
     }
 
     private let document: ImageDocument
     let settings: ToolSettings
-    private var drag: Drag?
+    private var drag: Drag? {
+        didSet {
+            if case .textBox = drag { onSelectionChange?() } else if case .textBox = oldValue { onSelectionChange?() }
+        }
+    }
     /// Kept outside `drag`, so that it can change without its pixels being copied.
     private var stroke: BrushStroke?
     private var pending: Pending? {
         didSet {
             let isTransforming = if case .transform = pending { true } else { false }
             if status.isTransforming != isTransforming { status.isTransforming = isTransforming }
+            let isText = if case .transform(let state) = pending { state.isText } else { false }
+            if status.isTransformingText != isText { status.isTransformingText = isText }
+            let isTyping = textEditor != nil
+            if status.isTyping != isTyping { status.isTyping = isTyping }
             onPendingChange?()
         }
     }
     private var preview: Preview?
+    /// The last text layer that `selectionLayer` turned into pixels.
+    private var textPixels: (text: Layer, canvas: PixelSize, pixels: Layer)?
 
     private(set) var selection: Selection? {
         didSet { onSelectionChange?() }
@@ -88,12 +111,10 @@ final class ToolController {
     /// The canvas's zoom level, so that points are as easy to grab at every size.
     var zoomLevel: (() -> CGFloat)?
     let status = ToolStatus()
-    /// Asks for text to place. The answer is nil if the user cancels.
-    var requestText: ((@escaping (NSAttributedString?) -> Void) -> Void)?
+    /// Asks whether fonts that this Mac doesn't have may be replaced.
+    var askAboutFonts: ((_ names: [String], _ answer: @escaping (Bool) -> Void) -> Void)?
     /// Zooms in or out around a canvas position.
     var zoom: ((_ zoomIn: Bool, _ point: CGPoint) -> Void)?
-    /// The canvas position under the mouse, if it is over the canvas.
-    var mousePosition: (() -> CGPoint?)?
 
     init(document: ImageDocument, settings: ToolSettings) {
         self.document = document
@@ -136,12 +157,25 @@ final class ToolController {
             drag = .pickColor(forBackground: isSwapped)
             pickColor(at: point, forBackground: isSwapped)
             return true
+        case .text:
+            if pending != nil {
+                // A click next to the text box finishes it.
+                finishPending()
+            } else if let layer = textLayer(at: point) {
+                guard !layer.isLocked else { return false }
+                editText(of: layer.id, at: point)
+            } else {
+                drag = .textBox(from: point, to: point, primary)
+            }
+            return true
         default:
             break
         }
 
-        let layer = document.contents.activeLayer
-        guard layer.isVisible, !layer.isLocked, let pixel = layer.pixel(at: point) else { return false }
+        let layer = selectionLayer, isText = document.contents.activeLayer.text != nil
+        guard layer.isVisible, !layer.isLocked, let pixel = layer.pixel(at: point),
+            !isText || settings.tool.selects
+        else { return false }
         func paint(_ color: Pixel) -> Paint { Paint(.color(color), preservesAlpha: layer.locksTransparency) }
         switch settings.tool {
         case .brush:
@@ -186,17 +220,9 @@ final class ToolController {
             pending = .curve(Curve(start: pixel, end: pixel, paint: paint(primary)))
             drag = .curve(.end)
             mouseDragged(to: point, modifiers: modifiers)
-        case .text:
-            if case .text = pending {
-                moveText(to: point)
-                pending = nil
-                preview = nil
-                document.endStep()
-            } else {
-                requestText? { [weak self] in self?.place($0) }
-            }
         case .selection, .floodSelection:
             if let selection, selection.region.contains(pixel) {
+                guard !isText else { return false }
                 pickUpSelection(copying: isSwapped)
                 drag = .move(dx: pixel.x - selection.area.x, dy: pixel.y - selection.area.y)
             } else if settings.tool == .floodSelection {
@@ -205,7 +231,7 @@ final class ToolController {
                 selection = nil
                 drag = .select(from: pixel)
             }
-        case .zoom, .eyedropper:
+        case .text, .zoom, .eyedropper:
             break
         }
         return true
@@ -217,13 +243,17 @@ final class ToolController {
             pickColor(at: point, forBackground: forBackground)
             return
         }
+        if case .textBox(let start, _, let color) = drag {
+            self.drag = .textBox(from: start, to: point, color)
+            return
+        }
         let isSnapping = modifiers.contains(.shift)
         if case .transform(let grip, let start, let origin) = drag {
             guard case .transform(let state) = pending else { return }
             show(grip.dragged(start, size: state.pixels.size, from: origin, to: point, isSnapping: isSnapping))
             return
         }
-        guard var pixel = document.contents.activeLayer.pixel(at: point) else { return }
+        guard var pixel = selectionLayer.pixel(at: point) else { return }
 
         switch drag {
         case .stroke:
@@ -258,7 +288,7 @@ final class ToolController {
             selection = start == pixel ? nil : Selection(PixelRegion(area))
         case .move(let dx, let dy):
             moveSelection(to: PixelPoint(x: pixel.x - dx, y: pixel.y - dy))
-        case .pickColor, .transform:
+        case .pickColor, .transform, .textBox:
             break
         }
     }
@@ -281,14 +311,12 @@ final class ToolController {
             guard case .curve(let curve) = pending else { return }
             // A click without a drag.
             if curve.bends.isEmpty && curve.start == curve.end { cancelPending() }
+        case .textBox(let start, let end, let color):
+            drag = nil
+            startText(in: CGRect(from: start, to: end), color: color)
         case .pickColor, .select, .transform, nil:
             break
         }
-    }
-
-    /// Follows the mouse while no button is down.
-    func mouseMoved(to point: CGPoint) {
-        if drag == nil { moveText(to: point) }
     }
 
     // MARK: Tools
@@ -331,24 +359,100 @@ final class ToolController {
 
     // MARK: Text
 
-    private func place(_ text: NSAttributedString?) {
-        // Another window may have changed the tool while the sheet was open.
-        guard settings.tool == .text, pending == nil,
-            let text, let pixels = text.renderedPixels()
-        else { return }
-        document.beginStep(Tool.text.name)
-        preview = Preview(base: document.contents.activeLayer.bitmap)
-        pending = .text(pixels)
-        // Show it right away, without waiting for the mouse to move.
-        if let point = mousePosition?() { moveText(to: point) }
+    /// The text box that is open on the canvas.
+    var textEditor: TextEditor? {
+        if case .text(let typing) = pending { typing.editor } else { nil }
     }
 
-    private func moveText(to point: CGPoint) {
-        guard case .text(let pixels) = pending,
-            let corner = document.contents.activeLayer.pixel(at: point)
-        else { return }
-        let preservesAlpha = document.contents.activeLayer.locksTransparency
-        show { $0.stamp(pixels, at: corner, preservesAlpha: preservesAlpha) }
+    /// The box that is being dragged for new text, on the canvas.
+    var textBox: CGRect? {
+        if case .textBox(let start, let end, _) = drag { CGRect(from: start, to: end) } else { nil }
+    }
+
+    /// The topmost visible text at a canvas position.
+    private func textLayer(at point: CGPoint) -> Layer? {
+        document.contents.layers.last { layer in
+            guard layer.isVisible, let corners = layer.textCorners else { return false }
+            let path = CGMutablePath()
+            path.addLines(between: corners)
+            path.closeSubpath()
+            return path.contains(point)
+        }
+    }
+
+    /// Opens a text box on a new layer. It wraps at the width of `box`, unless that is only
+    /// a click.
+    private func startText(in box: CGRect, color: Pixel) {
+        var style = settings.textStyle
+        style.color = color
+        var text = TextContent(runs: [])
+        var corner = box.origin
+        if box.width * (zoomLevel?() ?? 1) >= 10 {
+            text.boxWidth = box.width.rounded()
+        } else {
+            // The middle of the line goes where the mouse was clicked.
+            corner.y -= TextContent("x", style).measured.size.height / 2
+        }
+        selection = nil
+        document.beginStep(Tool.text.name)
+        let position = PixelPoint(x: Int(corner.x.rounded()), y: Int(corner.y.rounded()))
+        let layer = Layer(name: Tool.text.name, text: text, at: position)
+        document.addLayer(layer)
+        startTyping(on: layer, text, style: style, isNew: true)
+    }
+
+    /// Opens an existing text layer for typing.
+    private func editText(of id: Layer.ID, at point: CGPoint) {
+        guard let index = document.contents.index(of: id) else { return }
+        withFonts(of: [document.contents.layers[index]]) { [weak self] in
+            // It may have changed while the user was asked about its fonts.
+            guard let self, let index = document.contents.index(of: id) else { return }
+            let layer = document.contents.layers[index]
+            guard let text = layer.text, layer.isVisible, !layer.isLocked else { return }
+            finishPending()
+            activate(id)
+            selection = nil
+            document.beginStep("Edit Text")
+            // The text box shows it meanwhile.
+            document.updateLayer(id) { $0.setText(TextContent("")) }
+            startTyping(on: layer, text, style: settings.textStyle, isNew: false)
+            textEditor?.placeCursor(at: point)
+        }
+    }
+
+    private func startTyping(on layer: Layer, _ text: TextContent, style: TextContent.Style, isNew: Bool) {
+        let editor = TextEditor(layer, text, style: style)
+        editor.textView.onFinish = { [weak self] in self?.finishPending() }
+        editor.textView.onCancel = { [weak self] in self?.cancelPending() }
+        pending = .text(Typing(editor: editor, layer: layer.id, isNew: isNew, start: editor.content))
+    }
+
+    /// Puts the typed text on its layer. Without any, the layer goes away.
+    private func apply(_ typing: Typing, _ text: TextContent) {
+        let isEmpty = text.string.allSatisfy(\.isWhitespace)
+        if typing.isNew ? isEmpty : text == typing.start {
+            document.cancelStep()
+            return
+        }
+        if isEmpty && document.contents.layers.count > 1 {
+            document.changeImage { document in _ = document.remove(typing.layer) }
+        } else {
+            document.updateLayer(typing.layer) { layer in
+                // The name follows the text, until the user chooses another.
+                if typing.isNew || layer.name == typing.start.layerName { layer.name = text.layerName }
+                layer.setText(text)
+            }
+            if let style = text.runs.last?.style { settings.textStyle = style }
+        }
+        document.endStep()
+    }
+
+    /// Does something that draws layers' text again. If this Mac doesn't have their fonts, it
+    /// asks first, because others will take their place.
+    func withFonts(of layers: [Layer], _ body: @escaping () -> Void) {
+        let missing = Set(layers.compactMap(\.text).flatMap(\.missingFonts)).sorted()
+        guard !missing.isEmpty, let askAboutFonts else { return body() }
+        askAboutFonts(missing) { if $0 { body() } }
     }
 
     // MARK: Curve
@@ -411,6 +515,15 @@ final class ToolController {
         if pending != nil { finishPending() }
         let layer = document.contents.activeLayer
         guard layer.isVisible, !layer.isLocked else { return false }
+        if layer.text != nil {
+            guard layer.bitmap.visibleBounds != nil else { return false }
+            document.beginStep(name)
+            let old = selection
+            selection = nil
+            pending = .transform(Transforming(
+                pixels: layer.bitmap, transform: layer.transform, selection: old, isText: true))
+            return true
+        }
 
         let bitmap = layer.bitmap
         let pixels: Bitmap
@@ -489,6 +602,16 @@ final class ToolController {
     private func show(_ transform: LayerTransform) {
         guard case .transform(var state) = pending else { return }
         var transform = transform
+        if state.isText {
+            // Stretched for now. The text is only drawn again at the end.
+            let isMoved = transform.scaleX == 1 && transform.scaleY == 1 && transform.rotation == 0
+            if isMoved { (transform.x, transform.y) = (transform.x.rounded(), transform.y.rounded()) }
+            transform.resampling = isMoved ? .nearest : .smooth
+            state.transform = transform
+            pending = .transform(state)
+            document.updateLayer(document.contents.activeLayerID) { $0.transform = transform }
+            return
+        }
         transform.resampling = settings.resampling
         state.transform = transform.aligned(for: state.pixels.size)
         pending = .transform(state)
@@ -499,6 +622,12 @@ final class ToolController {
     /// Keeps the result, making the layer larger if part of it is outside.
     private func apply(_ state: Transforming) {
         let layer = document.contents.activeLayer
+        if state.isText {
+            let sharp = layer.covering(document.contents.size)
+            document.updateLayer(layer.id) { $0 = sharp }
+            document.endStep()
+            return
+        }
         let current = layer.canvasBounds
         let result = state.transform.box(of: state.pixels.size)
         var area = document.contents.bounds.union(result)
@@ -524,19 +653,18 @@ final class ToolController {
 
     var hasPendingWork: Bool { pending != nil }
 
-    /// Keeps an unfinished curve or transform as it is. Returns false if there is none.
+    /// Keeps an unfinished curve, transform or text as it is. Returns false if there is none.
     func confirmPending() -> Bool {
         switch pending {
-        case .curve, .transform:
+        case .curve, .transform, .text:
             finishPending()
             return true
-        case .text, nil:
+        case nil:
             return false
         }
     }
 
     /// Finishes whatever is still going on, before another tool or command takes over.
-    /// A curve or transform is kept as it is. Text that hasn't been placed is dropped.
     func finishPending() {
         switch pending {
         case .curve:
@@ -546,13 +674,17 @@ final class ToolController {
         case .transform(let state):
             pending = nil
             apply(state)
-        case .text:
-            cancelPending()
+        case .text(let typing):
+            // Accepts what an input method is still working on.
+            typing.editor.textView.unmarkText()
+            let text = typing.editor.content
+            pending = nil
+            apply(typing, text)
         case nil:
             break
         }
         // Any part that was moved off the layer is gone now.
-        if let selection { self.selection = selection.clipped(to: document.contents.activeLayer.bitmap.bounds) }
+        if let selection { self.selection = selection.clipped(to: selectionLayer.bitmap.bounds) }
     }
 
     /// Abandons a curve, transform or text that isn't finished. Returns false if there was none.
@@ -567,6 +699,19 @@ final class ToolController {
     }
 
     // MARK: Selection
+
+    /// The active layer, as selections see it. Text is too small to hold a selection of any
+    /// part of the canvas, so this has its pixels on a layer that covers the canvas.
+    var selectionLayer: Layer {
+        let layer = document.contents.activeLayer, canvas = document.contents.size
+        guard layer.text != nil else { return layer }
+        if let last = textPixels, last.canvas == canvas, last.text == layer { return last.pixels }
+        var pixels = layer
+        pixels.content = .raster(layer.bitmap)
+        pixels = pixels.covering(canvas)
+        textPixels = (layer, canvas, pixels)
+        return pixels
+    }
 
     func deselect() {
         selection = nil
@@ -588,7 +733,7 @@ final class ToolController {
     private func selectSimilar(from pixel: PixelPoint) {
         // Pixels outside the canvas can't be seen, so a click there selects nothing.
         let region = selectableArea.contains(pixel)
-            ? document.contents.activeLayer.bitmap.floodRegion(from: pixel, tolerance: settings.selectionTolerance)
+            ? selectionLayer.bitmap.floodRegion(from: pixel, tolerance: settings.selectionTolerance)
             : nil
         selection = Selection(region?.intersection(selectableArea), floodStart: pixel)
     }
@@ -601,7 +746,7 @@ final class ToolController {
 
     /// The part of the active layer that is on the canvas.
     private var selectableArea: PixelRect {
-        let layer = document.contents.activeLayer, canvas = document.contents.size
+        let layer = selectionLayer, canvas = document.contents.size
         return PixelRect(
             x: -layer.origin.x, y: -layer.origin.y, width: canvas.width, height: canvas.height)
             .intersection(layer.bitmap.bounds)
@@ -611,10 +756,10 @@ final class ToolController {
     func activate(_ id: Layer.ID) {
         guard id != document.contents.activeLayerID else { return }
         finishPending()
-        let old = document.contents.activeLayer.origin
+        let old = selection == nil ? PixelPoint(x: 0, y: 0) : selectionLayer.origin
         document.activate(id)
         guard var selection else { return }
-        let layer = document.contents.activeLayer
+        let layer = selectionLayer
         selection.move(to: PixelPoint(
             x: selection.area.x + old.x - layer.origin.x, y: selection.area.y + old.y - layer.origin.y))
         self.selection = selection.clipped(to: layer.bitmap.bounds)
@@ -651,7 +796,7 @@ final class ToolController {
     /// The selected pixels, for the clipboard.
     var selectedPixels: Bitmap? {
         guard let selection else { return nil }
-        return selection.floating?.pixels ?? document.contents.activeLayer.bitmap.cropped(to: selection.region)
+        return selection.floating?.pixels ?? selectionLayer.bitmap.cropped(to: selection.region)
     }
 
     /// Erases the selected pixels. Returns false if there is no selection, or the layer
@@ -659,7 +804,8 @@ final class ToolController {
     @discardableResult
     func deleteSelection(named name: String = "Delete") -> Bool {
         let layer = document.contents.activeLayer
-        guard let selection, layer.isVisible, !layer.isLocked, !layer.locksTransparency else { return false }
+        guard let selection, layer.isVisible, !layer.isLocked, !layer.locksTransparency, layer.text == nil
+        else { return false }
         document.beginStep(name)
         document.draw { bitmap in
             if let base = selection.floating?.base {
@@ -676,6 +822,7 @@ final class ToolController {
 
     /// Adds pixels to the active layer, and leaves them open in Free Transform. Cancelling
     /// removes them again. The canvas can grow to fit them, as part of the same undo step.
+    /// Text can't hold other pixels, so they go on a new layer above it.
     @discardableResult
     func paste(_ pixels: Bitmap, at point: CGPoint, growingCanvas: Bool = false) -> Bool {
         guard document.contents.activeLayer.isVisible, !document.contents.activeLayer.isLocked else {
@@ -690,6 +837,10 @@ final class ToolController {
             let new = PixelSize(width: max(old.width, pixels.width), height: max(old.height, pixels.height))
             if new.isSupported { document.changeImage { $0.resizeCanvas(to: new) } }
             point = .zero
+        }
+        if document.contents.activeLayer.text != nil {
+            let name = document.contents.nextLayerName
+            document.addLayer(Layer(name: name, content: .raster(Bitmap(size: document.contents.size))))
         }
         // All of that may have changed the layer, so look at it only now.
         let layer = document.contents.activeLayer
@@ -709,6 +860,8 @@ final class ToolController {
 @Observable
 final class ToolStatus {
     fileprivate(set) var isTransforming = false
+    fileprivate(set) var isTransformingText = false
+    fileprivate(set) var isTyping = false
 }
 
 extension Layer {
@@ -717,35 +870,17 @@ extension Layer {
     var origin: PixelPoint { PixelPoint(x: canvasBounds.x, y: canvasBounds.y) }
 }
 
-extension NSAttributedString {
-    /// The text as pixels, trimmed to the letters with a clear pixel on each side.
-    /// Nil if there is nothing to see.
-    func renderedPixels() -> Bitmap? {
-        guard length > 0 else { return nil }
-        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
-        let unlimited = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        let lines = boundingRect(with: unlimited, options: options, context: nil).integral
+extension CGRect {
+    fileprivate init(from a: CGPoint, to b: CGPoint) {
+        self.init(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+}
 
-        // Letters can reach far outside their lines, and further than the measured
-        // bounds. Leave plenty of room around them, and trim it afterwards.
-        var largest: CGFloat = 12
-        enumerateAttribute(.font, in: NSRange(location: 0, length: length)) { font, _, _ in
-            if let font = font as? NSFont { largest = max(largest, font.boundingRectForFont.height) }
-        }
-        let area = lines.insetBy(dx: -largest, dy: -largest).integral
-        let size = PixelSize(width: Int(min(area.width, 1e6)), height: Int(min(area.height, 1e6)))
-        guard size.isSupported else { return nil }
-
-        var bitmap = Bitmap(size: size)
-        bitmap.draw { context in
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-            draw(
-                with: NSRect(x: -area.minX, y: -area.minY, width: lines.width, height: lines.height),
-                options: options, context: nil)
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        guard let ink = bitmap.visibleBounds else { return nil }
-        return bitmap.cropped(to: PixelRect(x: ink.x - 1, y: ink.y - 1, width: ink.width + 2, height: ink.height + 2))
+extension TextContent {
+    /// The start of the text, as a name for its layer.
+    var layerName: String {
+        let line = string.split(whereSeparator: \.isNewline).lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? Tool.text.name
+        return line.count > 30 ? line.prefix(30).trimmingCharacters(in: .whitespaces) + "…" : line
     }
 }

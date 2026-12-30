@@ -120,13 +120,14 @@ enum MainMenu {
             item("Move Up", #selector(DocumentWindowController.moveLayerUp), "]"),
             item("Move Down", #selector(DocumentWindowController.moveLayerDown), "["),
             .separator(),
+            item("Rasterize Layer", #selector(DocumentWindowController.rasterizeLayer)),
             item("Merge Down", #selector(DocumentWindowController.mergeDown), "e"),
             item("Merge Visible", #selector(DocumentWindowController.mergeVisible)),
             item("Flatten Image", #selector(DocumentWindowController.flattenImage)),
         ])
     }
 
-    /// Styles for the text being typed into the text tool's sheet.
+    /// Styles for the text being typed on the canvas.
     private static func format() -> NSMenu {
         menu("Format", [
             fontItem("Show Fonts", #selector(NSFontManager.orderFrontFontPanel), "t"),

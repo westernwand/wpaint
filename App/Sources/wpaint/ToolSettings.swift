@@ -33,6 +33,8 @@ final class ToolSettings {
         }
     }
     var fillStyle = FillStyle.outline
+    /// The last text's style, for the next one. Its colour comes from `foreground`.
+    var textStyle = TextContent.Style()
     /// How many bends a curve has, 1 or 2.
     var curveBends = 2
     /// How different a colour can be and still be filled, from 0 to 255.

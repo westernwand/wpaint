@@ -84,7 +84,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
         layers.onActivate = { [weak self] in self?.focusCanvas() }
     }
 
-    private func focusCanvas() { window?.makeFirstResponder(canvas) }
+    private func focusCanvas() { window?.makeFirstResponder(canvas.tools.textEditor?.textView ?? canvas) }
 
     var showsLayersPanel: Bool {
         get { !layersPanel.isHidden }

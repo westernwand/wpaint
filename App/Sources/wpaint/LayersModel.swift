@@ -17,6 +17,7 @@ final class LayersModel {
         var locksTransparency: Bool
         var opacity: Double
         var blendMode: BlendMode
+        var isText: Bool
     }
 
     /// From top to bottom.
@@ -56,7 +57,8 @@ final class LayersModel {
         let contents = document.contents
         let new = contents.layers.reversed().map {
             Row(id: $0.id, name: $0.name, isVisible: $0.isVisible, isLocked: $0.isLocked,
-                locksTransparency: $0.locksTransparency, opacity: $0.opacity, blendMode: $0.blendMode)
+                locksTransparency: $0.locksTransparency, opacity: $0.opacity, blendMode: $0.blendMode,
+                isText: $0.text != nil)
         }
         if new != rows { rows = new }
         if activeID != contents.activeLayerID { activeID = contents.activeLayerID }
@@ -179,7 +181,7 @@ final class LayersModel {
 
     /// Whether tools leave the active layer's transparency alone.
     func toggleTransparencyLock() {
-        guard let row = activeRow, !row.isLocked else { return }
+        guard let row = activeRow, !row.isLocked, !row.isText else { return }
         document.perform(row.locksTransparency ? "Unlock Transparency" : "Lock Transparency") {
             $0.update(row.id) { $0.locksTransparency.toggle() }
         }
@@ -229,6 +231,15 @@ final class LayersModel {
         let id = activeID
         guard activeRow?.isLocked == false else { return }
         document.perform("Blend Mode") { $0.update(id) { $0.blendMode = mode } }
+    }
+
+    var canRasterize: Bool { activeRow?.isText == true && activeRow?.isLocked == false }
+
+    /// Turns a text layer into pixels that tools can draw on.
+    func rasterize() {
+        guard canRasterize else { return }
+        let id = activeID
+        document.perform("Rasterize Layer") { document in _ = document.rasterize(id) }
     }
 
     func mergeDown() {

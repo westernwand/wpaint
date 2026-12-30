@@ -34,13 +34,10 @@ final class CanvasView: NSView, NSMenuItemValidation {
         tools.onSelectionChange = { [weak self] in self?.updateOverlay() }
         tools.onPendingChange = { [weak self] in
             (self?.enclosingScrollView as? CanvasScrollView)?.updateGuides()
+            self?.updateTextEditor()
         }
         tools.zoomLevel = { [weak self] in self?.zoom ?? 1 }
-        tools.mousePosition = { [weak self] in self?.mousePosition }
-        tools.requestText = { [weak self] in
-            guard let window = self?.window else { return }
-            TextEntrySheet.show(on: window, color: settings.foreground, completion: $0)
-        }
+        tools.askAboutFonts = { [weak self] in self?.askAboutFonts($0, answer: $1) }
         tools.zoom = { [weak self] zoomIn, point in
             (self?.enclosingScrollView as? CanvasScrollView)?.stepZoom(zoomIn: zoomIn, around: point)
         }
@@ -48,8 +45,6 @@ final class CanvasView: NSView, NSMenuItemValidation {
             self, selector: #selector(toolWillChange), name: ToolSettings.toolWillChange, object: settings)
         NotificationCenter.default.addObserver(
             self, selector: #selector(gridChanged), name: GridSettings.didChange, object: grid)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
     required init?(coder: NSCoder) { fatalError("Not used") }
@@ -147,11 +142,43 @@ final class CanvasView: NSView, NSMenuItemValidation {
         context.fill(lines)
     }
 
+    // MARK: Text
+
+    private var textEditor: TextEditor?
+
+    /// Shows the open text box, or removes it.
+    private func updateTextEditor() {
+        guard textEditor !== tools.textEditor else { return }
+        if let old = textEditor {
+            let hadKeyboard = window?.firstResponder === old.textView
+            old.removeFromSuperview()
+            if hadKeyboard { window?.makeFirstResponder(self) }
+        }
+        textEditor = tools.textEditor
+        if let textEditor {
+            addSubview(textEditor)
+            window?.makeFirstResponder(textEditor.textView)
+        }
+    }
+
+    private func askAboutFonts(_ names: [String], answer: @escaping (Bool) -> Void) {
+        guard let window else { return answer(false) }
+        let alert = NSAlert()
+        alert.messageText = names.count == 1
+            ? "The font “\(names[0])” isn’t installed" : "Some of this text’s fonts aren’t installed"
+        alert.informativeText = (names.count == 1 ? "" : "\(names.formatted()) are missing. ")
+            + "The text still looks as it was saved, but this change needs another font in its place."
+        alert.addButton(withTitle: "Replace Font")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { answer($0 == .alertFirstButtonReturn) }
+    }
+
     // MARK: Selection outline
 
     /// Call this when the selection or the zoom level changes.
     func updateOverlay() {
         overlay.frame = bounds
+        if let box = tools.textBox { return overlay.show(CGPath(rect: box, transform: nil), zoom: zoom) }
         // Outlines around something like a noisy photo can have millions of corners. Dashes
         // along them would be slow to move, and at some point so would drawing them.
         let corners = tools.selection?.region.cornerCount ?? 0
@@ -164,7 +191,7 @@ final class CanvasView: NSView, NSMenuItemValidation {
     /// The edges of the selection on the canvas, without the lines between its parts.
     var selectionOutline: CGPath? {
         guard var region = tools.selection?.region else { return nil }
-        let origin = document.contents.activeLayer.origin
+        let origin = tools.selectionLayer.origin
         region.origin.x += origin.x
         region.origin.y += origin.y
         return region.outline
@@ -173,7 +200,7 @@ final class CanvasView: NSView, NSMenuItemValidation {
     /// The smallest rectangle on the canvas around the selection.
     var selectionBounds: NSRect? {
         guard let area = tools.selection?.area else { return nil }
-        let corners = document.contents.activeLayer.canvasCorners(of: area)
+        let corners = tools.selectionLayer.canvasCorners(of: area)
         let x = corners.map(\.x), y = corners.map(\.y)
         return NSRect(x: x.min()!, y: y.min()!, width: x.max()! - x.min()!, height: y.max()! - y.min()!)
     }
@@ -186,13 +213,6 @@ final class CanvasView: NSView, NSMenuItemValidation {
     }
 
     // MARK: Mouse
-
-    /// The mouse's position on the canvas, if it is over the visible part.
-    private var mousePosition: CGPoint? {
-        guard let window else { return nil }
-        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        return visibleRect.contains(point) ? point : nil
-    }
 
     private func position(of event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
@@ -213,8 +233,6 @@ final class CanvasView: NSView, NSMenuItemValidation {
     override func resetCursorRects() {
         addCursorRect(visibleRect, cursor: tools.settings.tool.cursor)
     }
-
-    override func mouseMoved(with event: NSEvent) { tools.mouseMoved(to: position(of: event)) }
 
     private static let dragEvents: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp, .flagsChanged]
 
@@ -308,7 +326,7 @@ final class CanvasView: NSView, NSMenuItemValidation {
 
     // MARK: Menu commands
 
-    /// Undo first abandons a curve or text that isn't finished.
+    /// Undo first abandons a curve, transform or text that isn't finished.
     @objc func undo(_ sender: Any?) {
         if !tools.cancelPending() { document.undoManager?.undo() }
     }
@@ -379,7 +397,7 @@ final class CanvasView: NSView, NSMenuItemValidation {
     func copyMerged(to pasteboard: NSPasteboard) -> Bool {
         let image = document.flattened
         guard var region = tools.selection?.region else { return Self.write(image, to: pasteboard) }
-        let origin = document.contents.activeLayer.origin
+        let origin = tools.selectionLayer.origin
         region.origin.x += origin.x
         region.origin.y += origin.y
         // A selection that is completely outside the canvas has nothing to copy.
@@ -406,7 +424,9 @@ final class CanvasView: NSView, NSMenuItemValidation {
 
     @objc func clearImage(_ sender: Any?) {
         let layer = document.contents.activeLayer
-        guard layer.isVisible, !layer.isLocked, !layer.locksTransparency else { return NSSound.beep() }
+        guard layer.isVisible, !layer.isLocked, !layer.locksTransparency, layer.text == nil else {
+            return NSSound.beep()
+        }
         document.perform("Clear Image") { document in
             document.draw { bitmap in
                 bitmap.fill(bitmap.bounds, with: .clear)

@@ -53,6 +53,7 @@ struct LayersPanel: View {
             Toggle("Lock transparency", isOn: Binding(
                 get: { row?.locksTransparency ?? false }, set: { _ in model.toggleTransparencyLock() }))
                 .help("Paint only where this layer already has something, and don't erase it")
+                .disabled(row?.isText == true)
         }
         .disabled(row?.isLocked != false)
     }
@@ -133,7 +134,18 @@ private struct LayerRow: View {
         .aspectRatio(aspectRatio, contentMode: .fit)
         .border(.separator)
         .frame(width: 36, height: 36)
-        .accessibilityHidden(true)
+        .overlay(alignment: .bottomTrailing) {
+            if row.isText {
+                Text("T")
+                    .font(.system(size: 10, weight: .bold, design: .serif))
+                    .foregroundStyle(.white)
+                    .frame(width: 14, height: 14)
+                    .background(.tint, in: .rect(cornerRadius: 3))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Text layer")
+        .accessibilityHidden(!row.isText)
     }
 
     private var aspectRatio: CGFloat {

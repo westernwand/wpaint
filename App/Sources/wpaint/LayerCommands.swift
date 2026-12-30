@@ -15,6 +15,7 @@ extension DocumentWindowController {
     @objc func toggleTransparencyLock(_ sender: Any?) { layers.toggleTransparencyLock() }
     @objc func moveLayerUp(_ sender: Any?) { layers.move(by: 1) }
     @objc func moveLayerDown(_ sender: Any?) { layers.move(by: -1) }
+    @objc func rasterizeLayer(_ sender: Any?) { layers.rasterize() }
     @objc func mergeDown(_ sender: Any?) { layers.mergeDown() }
     @objc func mergeVisible(_ sender: Any?) { layers.mergeVisible() }
     @objc func flattenImage(_ sender: Any?) { layers.flatten() }
@@ -25,8 +26,12 @@ extension DocumentWindowController {
     }
 
     @objc func freeTransform(_ sender: Any?) {
-        if !canvas.tools.beginTransform() { NSSound.beep() }
-        window?.makeFirstResponder(canvas)
+        let tools = canvas.tools
+        if !tools.status.isTransforming { tools.finishPending() }
+        tools.withFonts(of: [layers.document.contents.activeLayer]) { [weak self] in
+            if !tools.beginTransform() { NSSound.beep() }
+            self?.window?.makeFirstResponder(self?.canvas)
+        }
     }
 
     private var visibleCenter: CGPoint {
@@ -88,7 +93,8 @@ extension DocumentWindowController {
             return true
         case #selector(toggleTransparencyLock):
             item.state = row?.locksTransparency == true ? .on : .off
-            return row?.isLocked == false
+            return row?.isLocked == false && row?.isText == false
+        case #selector(rasterizeLayer): return layers.canRasterize
         case #selector(moveLayerUp): return layers.canMove(by: 1)
         case #selector(moveLayerDown): return layers.canMove(by: -1)
         case #selector(mergeDown): return layers.canMergeDown

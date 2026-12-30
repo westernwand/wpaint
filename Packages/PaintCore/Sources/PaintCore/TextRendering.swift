@@ -72,6 +72,13 @@ extension RenderedText {
 }
 
 extension TextContent {
+    /// The size of the text's lines, and how far below its origin the first line stands,
+    /// before it is scaled or turned.
+    public var measured: (size: CGSize, firstBaseline: CGFloat) {
+        let layout = TextLayout(self)
+        return (layout.size, layout.firstBaseline)
+    }
+
     /// The fonts that aren't installed. Drawing the text again replaces them.
     public var missingFonts: [String] {
         Set(runs.map(\.style.fontName)).filter { name in
@@ -141,6 +148,7 @@ private struct TextLayout {
 
     private var lines: [Line] = []
     private(set) var size = CGSize.zero
+    var firstBaseline: CGFloat { lines.first?.origin.y ?? 0 }
 
     /// Far more than fits on any canvas.
     private static let unlimited: CGFloat = 1_000_000

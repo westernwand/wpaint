@@ -220,7 +220,7 @@ struct ToolTests {
         #expect(setup.count(red) == 1200)
     }
 
-    @Test(arguments: [Tool.brush, .airbrush, .fill, .line, .curve, .rectangle, .ellipse, .text])
+    @Test(arguments: [Tool.brush, .airbrush, .fill, .line, .curve, .rectangle, .ellipse])
     func lockedTransparencyStaysAsItWas(tool: Tool) {
         // Half solid, on the left.
         var contents = PaintDocument(size: small, background: .clear)
@@ -229,14 +229,6 @@ struct ToolTests {
         let setup = Setup(tool, contents: contents)
         setup.settings.width = 20
         setup.settings.fillStyle = .both
-        if tool == .text {
-            setup.tools.requestText = {
-                $0(NSAttributedString(string: "MMMM", attributes: [
-                    .font: NSFont.boldSystemFont(ofSize: 24), .foregroundColor: NSColor.red,
-                ]))
-            }
-            setup.drag((4, 2))
-        }
         setup.drag((4, 2), (30, 20))
         setup.tools.finishPending()
         #expect(setup.count(.white) + setup.count(.clear) < 1200, "it painted")
@@ -287,88 +279,6 @@ struct ToolTests {
         #expect(!setup.tools.needsTicks)
         setup.undo.undo()
         #expect(setup.image == white)
-    }
-
-    // MARK: Text
-
-    private let text = NSAttributedString(
-        string: "Hi\nfj", attributes: [.font: NSFont(name: "Helvetica", size: 10)!, .foregroundColor: NSColor.black])
-
-    @Test func textFollowsTheMouseAndIsPlacedByAClick() {
-        let setup = Setup(.text)
-        setup.tools.requestText = { $0(self.text) }
-        setup.tools.mousePosition = { CGPoint(x: 3, y: 2) }
-        setup.drag((3, 2))
-        #expect(setup.image != white, "shown before the mouse moves")
-        #expect(setup.tools.hasPendingWork && !setup.undo.canUndo)
-
-        setup.tools.mouseMoved(to: CGPoint(x: 38, y: 28))
-        setup.tools.mouseMoved(to: CGPoint(x: 10, y: 2))
-        setup.drag((10, 2))
-        #expect(!setup.tools.hasPendingWork && setup.undo.undoActionName == "Text")
-        #expect((0..<30).allSatisfy { setup.image[5, $0] == .white }, "no trace of the previews")
-        setup.undo.undo()
-        #expect(setup.image == white)
-    }
-
-    @Test func theFormatMenuWorksOnTheTextBox() throws {
-        let format = try #require(MainMenu.make().items.compactMap(\.submenu).first { $0.title == "Format" })
-        let items = format.items.flatMap { $0.submenu?.items ?? [$0] }.filter { !$0.isSeparatorItem }
-        #expect(items.count == 24)
-        let textView = NSTextView()
-        for item in items {
-            let action = try #require(item.action)
-            #expect(item.target?.responds(to: action) ?? (textView.responds(to: action) || NSApplication.shared.responds(to: action)),
-                "\(item.title)")
-        }
-        textView.isRichText = true
-        textView.textStorage?.setAttributedString(text)
-        textView.selectAll(nil)
-        textView.loosenKerning(nil)
-        textView.underline(nil)
-        let changed = textView.attributedString()
-        #expect(changed.attribute(.kern, at: 0, effectiveRange: nil) != nil)
-        #expect(changed.renderedPixels() != text.renderedPixels(), "the styles are drawn")
-    }
-
-    @Test func textCanBeCancelled() {
-        let setup = Setup(.text)
-        setup.tools.requestText = { $0(nil) }
-        setup.drag((3, 2))
-        #expect(!setup.tools.hasPendingWork)
-        setup.tools.requestText = { $0(self.text) }
-        setup.tools.mousePosition = { CGPoint(x: 3, y: 2) }
-        setup.drag((3, 2))
-        setup.settings.tool = .brush
-        #expect(setup.image == white && !setup.undo.canUndo, "choosing another tool drops it")
-    }
-
-    @Test func textFitsInItsPixels() throws {
-        for font in ["Helvetica", "Zapfino", "Times New Roman Italic"].compactMap({ NSFont(name: $0, size: 40) }) {
-            let pixels = try #require(
-                NSAttributedString(string: "fjÅg\nQy", attributes: [.font: font]).renderedPixels())
-            var inked = 0, edge = 0
-            for y in 0..<pixels.height {
-                for x in 0..<pixels.width where pixels[x, y].a > 0 {
-                    inked += 1
-                    if x == 0 || y == 0 || x == pixels.width - 1 || y == pixels.height - 1 { edge += 1 }
-                }
-            }
-            #expect(inked > 200 && edge == 0, "\(font.fontName) is cut off")
-        }
-        #expect(NSAttributedString().renderedPixels() == nil)
-    }
-
-    @Test func textIsDroppedIfTheToolChangedMeanwhile() {
-        let setup = Setup(.text)
-        var answer: ((NSAttributedString?) -> Void)?
-        setup.tools.requestText = { answer = $0 }
-        setup.drag((3, 2))
-        setup.settings.tool = .brush
-        answer?(text)
-        #expect(!setup.tools.hasPendingWork)
-        setup.drag((3, 2))
-        #expect(setup.undo.undoActionName == "Brush")
     }
 
     // MARK: Selection

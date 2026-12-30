@@ -37,15 +37,40 @@ struct ToolPalette: View {
         .onChange(of: settings.resampling) { tools.refreshPending() }
     }
 
+    private var textOptions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if tools.status.isTyping {
+                Divider()
+                Text("Text").font(.headline)
+                Button("Fonts…") { NSFontManager.shared.orderFrontFontPanel(nil) }
+                    .help("Choose a font for the selected text (⌘T)")
+                Button("Done") { _ = tools.confirmPending() }
+                    .buttonStyle(.borderedProminent)
+                    .help("Keep the text (⌘Return)")
+                Button("Cancel") { tools.cancelPending() }
+                    .help("Leave the image as it was (Escape)")
+            }
+            Text(tools.status.isTyping
+                ? "The Format menu has more styles. Click outside the text to finish."
+                : "Click to type, or drag a box for text that wraps. Click text to edit it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var transformOptions: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Transform").font(.headline)
-            Picker("Resampling", selection: $settings.resampling) {
-                Text("Smooth").tag(Resampling.smooth)
-                Text("Hard Pixels").tag(Resampling.nearest)
+            // Text is drawn again at its new size, so it has no pixels to pick from.
+            if !tools.status.isTransformingText {
+                Picker("Resampling", selection: $settings.resampling) {
+                    Text("Smooth").tag(Resampling.smooth)
+                    Text("Hard Pixels").tag(Resampling.nearest)
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
             }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
             HStack(spacing: 4) {
                 icon("Flip Horizontal", "arrow.left.and.right") { tools.flipTransform(horizontally: true) }
                 icon("Flip Vertical", "arrow.up.and.down") { tools.flipTransform(horizontally: false) }
@@ -148,6 +173,8 @@ struct ToolPalette: View {
             }
             .pickerStyle(.radioGroup)
             .labelsHidden()
+        case .text:
+            textOptions
         case .selection:
             omitsBackground
         case .floodSelection:
