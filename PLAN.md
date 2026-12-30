@@ -14,16 +14,15 @@ The original SourceForge code sat in `legacy/` while its features were rebuilt, 
 Setup, the engine, the app shell, the original's tools, layers, the interface, image operations and retiring `legacy/` are done, and were tried out by hand by 2026-12-29. Their milestones were removed from this file; `git log -p PLAN.md` has them.
 
 ## Milestone 7: ship on GitHub via Homebrew (free first)
-`v0.1.0` came out on 2026-12-22 and `v0.1.1` on 2026-12-23. The app icon, the tests on GitHub, the release script and workflow, the tap and its cask are done.
+`v0.1.0` came out on 2026-12-22, `v0.1.1` on 2026-12-23 and `v0.2.0` on 2026-12-29. The app icon, the tests on GitHub, the release script and workflow, the tap, its cask and its automatic updates are done.
 
 Left to do:
-- Publish `v0.2.0`, with everything since `v0.1.1`: Lock Transparency, faster large images, Flood Selection, Invert Selection, the new tool list, and pasting into Free Transform.
-- See the tap update its cask by itself for the first time, and its checks pass on GitHub.
+- See the tap's checks pass on GitHub, including the install on a Mac.
 
 How releases work:
 - `scripts/release.sh 1.2.0` tests, builds, signs and zips a release into `dist/`, with its checksum.
 - Pushing a version tag such as `v1.2.0` or `v1.2.0-beta.1` runs that script on GitHub and attaches the files to a draft release, to be published by hand. The tag sets the app's version number.
-- GitHub is short of Macs, and had none free for `v0.1.0` or `v0.1.1`. Both were built with the script on a local Mac instead.
+- GitHub is short of Macs, and had none free for `v0.1.0` or `v0.1.1`. Both were built with the script on a local Mac instead. `v0.2.0` was built on GitHub.
 - The app stays buildable with SwiftPM and the Command Line Tools, which keeps the build-from-source route open.
 - Unnotarized, macOS blocks the first launch, and users approve it with "Open Anyway". The README documents this, and quarantine is never stripped automatically.
 - The tap looks for a new release every hour, points the cask at it, and starts its checks (`.github/workflows/update.yml` in the tap). It uses the tap's own permission, so there is no key to look after. Test versions such as `v1.2.0-beta.1` are left out. `scripts/update-cask.sh` does the same by hand.
