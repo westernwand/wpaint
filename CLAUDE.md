@@ -2,7 +2,6 @@
 
 A paint app for macOS in Swift, a spiritual successor to Michael Schreiber's Paintbrush (sourceforge.net/p/paintbrush). It adds layers and real transparency, but the default experience stays simple.
 
-- `PLAN.md` says what is left to do. Read it before starting a new feature or a release, and update it in the same commit as the work. Remove what is finished.
 - This file holds the decisions. When one changes, update it in the same commit.
 
 ## Commands
