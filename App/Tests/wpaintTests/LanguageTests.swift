@@ -80,10 +80,9 @@ struct LanguageTests {
         for (a, b) in zip(baselines, lines.map(\.baseline)) { #expect(abs(a - b) < 1) }
 
         // The pixels are in the same place, sideways too.
-        let bounds = editor.textView.bounds.insetBy(dx: -10, dy: -10)
         editor.textView.insertionPointColor = .clear
-        let picture = try #require(editor.textView.bitmapImageRepForCachingDisplay(in: bounds))
-        editor.textView.cacheDisplay(in: bounds, to: picture)
+        let (picture, bounds) = try exactPicture(
+            of: editor.textView, in: editor.textView.bounds.insetBy(dx: -10, dy: -10))
         let shown = try ImageFile.decode(try #require(picture.tiffRepresentation))
         let scale = Double(shown.width) / bounds.width
         let ink = try #require(shown.visibleBounds)

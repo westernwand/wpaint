@@ -250,12 +250,11 @@ struct TextLayerTests {
         try setup.type("line 1\n\nline 2\n\nline 3")
         let editor = try #require(setup.tools.textEditor)
         editor.textView.insertionPointColor = .clear
-        let picture = try #require(editor.textView.bitmapImageRepForCachingDisplay(in: editor.textView.bounds))
-        editor.textView.cacheDisplay(in: editor.textView.bounds, to: picture)
+        let (picture, area) = try exactPicture(of: editor.textView, in: editor.textView.bounds)
         let shown = try ImageFile.decode(try #require(picture.tiffRepresentation))
-        let scale = Double(shown.width) / editor.textView.bounds.width
+        let scale = Double(shown.width) / area.width
         let ink = try #require(shown.visibleBounds)
-        let origin = editor.textView.convert(CGPoint.zero, to: setup.canvas)
+        let origin = editor.textView.convert(area.origin, to: setup.canvas)
         setup.tools.finishPending()
         let drawn = setup.active.canvasBounds
         // Tall letters can reach outside the text view, which cuts them off in this picture.

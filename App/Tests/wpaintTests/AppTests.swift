@@ -29,6 +29,19 @@ func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
     try body(defaults)
 }
 
+/// Draws part of a view with exactly `scale` pixels for each point. AppKit's own pictures
+/// depend on the screen, and can be a pixel too narrow to measure with.
+func exactPicture(of view: NSView, in area: NSRect, scale: Int = 2) throws -> (picture: NSBitmapImageRep, area: NSRect) {
+    let area = area.integral
+    let picture = try #require(NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(area.width) * scale, pixelsHigh: Int(area.height) * scale,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 0))
+    picture.size = area.size
+    view.cacheDisplay(in: area, to: picture)
+    return (picture, area)
+}
+
 func makeSettings(_ tool: Tool = .brush, width: Int = 1) -> ToolSettings {
     let settings = ToolSettings()
     settings.tool = tool
