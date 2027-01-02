@@ -72,11 +72,20 @@ extension RenderedText {
 }
 
 extension TextContent {
-    /// The size of the text's lines, and how far below its origin the first line stands,
-    /// before it is scaled or turned.
-    public var measured: (size: CGSize, firstBaseline: CGFloat) {
+    /// Where a line is drawn, measured down from the text's origin.
+    public struct LinePosition: Equatable, Sendable {
+        /// The line's first character, counted in UTF-16 units.
+        public let start: Int
+        /// Where the letters stand.
+        public let baseline: CGFloat
+        /// The end of the letters that reach lowest.
+        public let bottom: CGFloat
+    }
+
+    /// The size and lines of the text, before it is scaled or turned.
+    public var measured: (size: CGSize, lines: [LinePosition]) {
         let layout = TextLayout(self)
-        return (layout.size, layout.firstBaseline)
+        return (layout.size, layout.positions)
     }
 
     /// The fonts that aren't installed. Drawing the text again replaces them.
@@ -148,7 +157,15 @@ private struct TextLayout {
 
     private var lines: [Line] = []
     private(set) var size = CGSize.zero
-    var firstBaseline: CGFloat { lines.first?.origin.y ?? 0 }
+    var positions: [TextContent.LinePosition] {
+        lines.map { line in
+            var descent: CGFloat = 0
+            CTLineGetTypographicBounds(line.line, nil, &descent, nil)
+            return .init(
+                start: CTLineGetStringRange(line.line).location, baseline: line.origin.y,
+                bottom: line.origin.y + descent)
+        }
+    }
 
     /// Far more than fits on any canvas.
     private static let unlimited: CGFloat = 1_000_000

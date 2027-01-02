@@ -6,7 +6,7 @@ import PaintCore
 
 /// A text box on the canvas, for typing into a text layer. It is a subview of the canvas,
 /// so it scrolls and zooms along. Turned or flipped text is shown upright meanwhile.
-final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
+final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate, NSLayoutManagerDelegate {
     let textView: TypingView
     /// Everything about the text except its words and their styles.
     private var settings: TextContent
@@ -17,6 +17,7 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
     /// The last change to `settings`, to undo a drag of a slider in one go.
     private var lastChange: (name: String, time: Date)?
     private var corner = CGPoint.zero
+    private let lineLayout = LineLayout()
     /// Space between the text and the box, on the canvas.
     private static let margin: CGFloat = 3
 
@@ -28,9 +29,9 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
         scale = CGSize(width: across, height: abs(turn.a * turn.d - turn.b * turn.c) / across)
         paragraph = text.paragraphStyle
 
-        // This kind of layout puts lines where the finished text has them. The newer one,
-        // which text views use by default, doesn't.
-        let storage = NSTextStorage(), layout = NSLayoutManager()
+        // This kind of layout lets us decide where each line goes. The newer one, which text
+        // views use by default, doesn't.
+        let storage = NSTextStorage(), layout = lineLayout
         let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
@@ -52,6 +53,7 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
         textView.insertionPointColor = .controlAccentColor
         textView.setAccessibilityLabel("Text on the canvas")
         storage.delegate = self
+        layout.delegate = self
         storage.setAttributedString(text.attributedString)
         textView.typingAttributes = (text.runs.last?.style ?? style).attributes(paragraph)
         textView.setSelectedRange(NSRange(location: storage.length, length: 0))
@@ -155,13 +157,16 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
 
     private func updateLayout() {
         let content = content
-        let measured = content.measured
+        var measured = content.measured
         var size = measured.size
-        if content.string.isEmpty || content.string.hasSuffix("\n") {
+        if content.string.last?.isNewline ?? true {
             // The line that the cursor is on doesn't count as text yet.
-            let line = TextContent(content.string + "x", typingStyle)
-            size.height = max(size.height, line.measured.size.height)
+            var longer = content
+            longer.runs.append(TextContent.Run("x", typingStyle))
+            measured = longer.measured
+            size.height = measured.size.height
         }
+        lineLayout.lines = Dictionary(measured.lines.map { ($0.start, $0) }) { first, _ in first }
         if let width = settings.boxWidth {
             size.width = CGFloat(width)
         } else {
@@ -172,14 +177,12 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
             size.width = max(size.width, bounds.width.rounded(.up) + 1, 8)
         }
         textView.textContainer?.size = NSSize(width: size.width, height: .greatestFiniteMagnitude)
-
-        // Put the first line exactly where it will be drawn.
-        var shift: CGFloat = 0
-        if let layout = textView.layoutManager, layout.numberOfGlyphs > 0, measured.firstBaseline > 0 {
-            let line = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
-            shift = measured.firstBaseline - line.minY - layout.location(forGlyphAt: 0).y
+        // A change to one line can move those above it, such as when it's the longest.
+        if let storage = textView.textStorage {
+            lineLayout.invalidateLayout(
+                forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
         }
-        textView.frame = NSRect(x: 0, y: shift, width: size.width + 2, height: size.height)
+        textView.frame = NSRect(x: 0, y: 0, width: size.width + 2, height: size.height)
 
         let margin = CGSize(width: Self.margin / scale.width, height: Self.margin / scale.height)
         needsDisplay = true
@@ -191,6 +194,21 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
         bounds = NSRect(
             x: -margin.width, y: -margin.height,
             width: size.width + 2 * margin.width, height: size.height + 2 * margin.height)
+    }
+
+    /// Puts each line exactly where the finished text will have it.
+    func layoutManager(
+        _ layout: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>,
+        lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
+        in container: NSTextContainer, forGlyphRange range: NSRange
+    ) -> Bool {
+        guard let line = lineLayout.lines[layout.characterIndexForGlyph(at: range.location)], line.bottom > rect.pointee.minY
+        else { return false }
+        baselineOffset.pointee = line.baseline - rect.pointee.minY
+        rect.pointee.size.height = line.bottom - rect.pointee.minY
+        used.pointee.origin.y = rect.pointee.minY
+        used.pointee.size.height = rect.pointee.height
+        return true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -235,13 +253,39 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate {
                 storage.addAttribute(.font, value: visible, range: range)
             }
         }
-        storage.addAttribute(.paragraphStyle, value: paragraph, range: range)
+        // Each paragraph starts on the side that its language does, as in the finished text.
+        // Left to itself, the text view would start them all on the left.
+        let text = storage.string as NSString
+        let paragraphs = text.paragraphRange(for: range)
+        text.enumerateSubstrings(in: paragraphs, options: .byParagraphs) { words, _, range, _ in
+            let isRightToLeft = words?.startsRightToLeft ?? false
+            let style = self.paragraph.mutableCopy() as! NSMutableParagraphStyle
+            style.baseWritingDirection = isRightToLeft ? .rightToLeft : .leftToRight
+            if style.alignment == .natural { style.alignment = isRightToLeft ? .right : .left }
+            storage.addAttribute(.paragraphStyle, value: style, range: range)
+        }
     }
 
     private static let kept: Set<NSAttributedString.Key> = [
         .font, .foregroundColor, .underlineStyle, .kern, .ligature, .baselineOffset, .superscript,
         .paragraphStyle,
     ]
+}
+
+/// Also places the empty line after a line break at the end, which has no letters yet.
+/// AppKit allows layout on any thread, but text views only use the main one.
+nonisolated private final class LineLayout: NSLayoutManager {
+    /// Where the finished text will have its lines, by their first character.
+    nonisolated(unsafe) var lines: [Int: TextContent.LinePosition] = [:]
+
+    override func setExtraLineFragmentRect(_ rect: NSRect, usedRect: NSRect, textContainer: NSTextContainer) {
+        var rect = rect, usedRect = usedRect
+        if let line = lines[textStorage?.length ?? 0], line.bottom > rect.minY {
+            rect.size.height = line.bottom - rect.minY
+            usedRect.size.height = rect.height
+        }
+        super.setExtraLineFragmentRect(rect, usedRect: usedRect, textContainer: textContainer)
+    }
 }
 
 /// The text view inside, with its own undo history. Undoing what was typed mustn't touch the
@@ -340,6 +384,23 @@ extension TextContent.Style {
         if let ligatures { result[.ligature] = ligatures }
         if baselineOffset != 0 { result[.baselineOffset] = baselineOffset }
         return result
+    }
+}
+
+extension String {
+    /// Whether the first letter belongs to a script that is written from right to left.
+    var startsRightToLeft: Bool {
+        for scalar in unicodeScalars {
+            switch scalar.value {
+            case 0x200e: return false  // Invisible marks that only set the direction.
+            case 0x200f, 0x061c: return true
+            case 0x0590...0x08ff, 0xfb1d...0xfdff, 0xfe70...0xfeff, 0x10800...0x10fff, 0x1e800...0x1efff:
+                if scalar.properties.isAlphabetic { return true }
+            default:
+                if scalar.properties.isAlphabetic { return false }
+            }
+        }
+        return false
     }
 }
 

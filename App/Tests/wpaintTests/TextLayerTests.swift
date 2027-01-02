@@ -245,9 +245,9 @@ struct TextLayerTests {
     @Test(arguments: ["Helvetica", "Times-Roman", "Menlo-Regular", "Zapfino"])
     func textStaysInPlaceWhenFinished(font: String) throws {
         let setup = Setup()
-        setup.settings.textStyle.fontName = font
-        setup.drag((60, 60))
-        try setup.type("Hxg\nHxg")
+        setup.settings.textStyle = .init(fontName: font, fontSize: 16)
+        setup.drag((60, 30))
+        try setup.type("line 1\n\nline 2\n\nline 3")
         let editor = try #require(setup.tools.textEditor)
         editor.textView.insertionPointColor = .clear
         let picture = try #require(editor.textView.bitmapImageRepForCachingDisplay(in: editor.textView.bounds))
@@ -259,9 +259,61 @@ struct TextLayerTests {
         setup.tools.finishPending()
         let drawn = setup.active.canvasBounds
         // Tall letters can reach outside the text view, which cuts them off in this picture.
-        if font != "Zapfino" { #expect(abs(Double(ink.y) / scale + origin.y - Double(drawn.y)) <= 2) }
+        if font != "Zapfino" {
+            #expect(abs(Double(ink.y) / scale + origin.y - Double(drawn.y)) <= 1)
+            #expect(abs(Double(ink.maxY) / scale + origin.y - Double(drawn.maxY)) <= 1)
+        }
         #expect(abs(Double(ink.x) / scale + origin.x - Double(drawn.x)) <= 2)
         #expect(abs(Double(ink.maxX) / scale + origin.x - Double(drawn.maxX)) <= 2)
+    }
+
+    /// Every line has to be where the finished text has it, not only the first.
+    @Test(arguments: [("Helvetica", 16.0), ("Helvetica", 24), ("Times-Roman", 21.5), ("Menlo-Regular", 13), ("ArialMT", 40), ("Zapfino", 20)])
+    func everyLineStaysInPlace(font: String, fontSize: Double) throws {
+        let setup = Setup()
+        setup.settings.textStyle = .init(fontName: font, fontSize: fontSize)
+        setup.drag((60, 20))
+        func check(_ comment: Comment) throws {
+            let editor = try #require(setup.tools.textEditor)
+            let layout = try #require(editor.textView.layoutManager)
+            var found: [CGFloat] = [], i = 0
+            while i < layout.numberOfGlyphs {
+                var range = NSRange()
+                let rect = layout.lineFragmentRect(forGlyphAt: i, effectiveRange: &range)
+                // Line breaks have no letters, so they can't show where theirs stand.
+                let isEmpty = editor.textView.string.utf16.dropFirst(i).first == 10
+                found.append(isEmpty ? .nan : rect.minY + layout.location(forGlyphAt: i).y)
+                i = NSMaxRange(range)
+            }
+            let expected = editor.content.measured.lines.map(\.baseline)
+            #expect(found.count == expected.count, comment)
+            for (a, b) in zip(found, expected) where !a.isNaN { #expect(abs(a - b) < 0.01, comment) }
+        }
+        try setup.type("line 1\n\nline 2\n\nline 3")
+        try check("empty lines")
+        try setup.type(" 日本 🎨\nmore")
+        try check("other fonts")
+        setup.tools.changeText("Line Spacing") { $0.lineSpacing = 1.7 }
+        try check("line spacing")
+        setup.tools.changeText("Box Width") { $0.boxWidth = 150 }
+        try setup.type(" and several words that wrap")
+        try check("wrapping")
+        setup.typing?.setSelectedRange(NSRange(location: 2, length: 3))
+        setup.tools.changeTextStyle("Font Size") { $0.fontSize = 50 }
+        try check("a larger piece")
+    }
+
+    /// The cursor's line mustn't move when its first letter is typed.
+    @Test func anEmptyLastLineIsAsHighAsAFullOne() throws {
+        let setup = Setup()
+        setup.drag((60, 20))
+        try setup.type("one\n")
+        let layout = try #require(setup.typing?.layoutManager)
+        layout.ensureLayout(for: try #require(setup.typing?.textContainer))
+        let empty = layout.extraLineFragmentRect
+        try setup.type("x")
+        let full = layout.lineFragmentRect(forGlyphAt: 4, effectiveRange: nil)
+        #expect(empty.minY == full.minY && empty.height == full.height)
     }
 
     @Test func stylesSurviveEditing() throws {

@@ -62,7 +62,7 @@ Everything must build and test with the Command Line Tools alone (Swift 6.4, mac
 - "Leave out background color" matches the color exactly.
 - Everything pasted opens in Free Transform, as one undo step. Added image files only do if they are larger than the canvas.
 - The Text tool types into a text box over the canvas (`TextEditor`), and each text is its own layer. Anything that takes over finishes the text, and only Escape or Cancel drops it.
-- The text box uses TextKit 1, because its lines match how Core Text draws them. TextKit 2's don't.
+- Text must not move when its box closes. The text box uses TextKit 1, which lets `TextEditor` put each line where Core Text will draw it. Left alone, neither TextKit version matches. `LanguageTests` checks this in many scripts, and with emoji.
 - Drawing, erasing, cutting and moving a selection beep on a text layer, until Layer > Rasterize Layer. Pasting there makes a new layer.
 - Free Transform stretches a text layer's pixels while dragging, and draws the text again at the end.
 - The text inspector is in the tool strip while a text layer is active. While typing, it changes the selected letters, or all of them if none are selected. Quick changes of the same kind join into one undo step.
