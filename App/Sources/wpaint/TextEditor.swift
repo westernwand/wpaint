@@ -18,6 +18,8 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate, NSLay
     private var lastChange: (name: String, time: Date)?
     private var corner = CGPoint.zero
     private let lineLayout = LineLayout()
+    /// The text before `tryFont`, and the font that it shows instead.
+    private var untried: (text: NSAttributedString, typing: [NSAttributedString.Key: Any], family: String?)?
     /// Space between the text and the box, on the canvas.
     private static let margin: CGFloat = 3
 
@@ -91,21 +93,60 @@ final class TextEditor: NSView, NSTextViewDelegate, NSTextStorageDelegate, NSLay
         return TextContent.Style(storage.attributes(at: range.length > 0 ? range.location : 0, effectiveRange: nil))
     }
 
-    /// Changes the selected text, or all of it if none is selected.
-    func changeStyle(_ change: (inout TextContent.Style) -> Void) {
-        func changed(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
-            var style = TextContent.Style(attributes)
-            change(&style)
-            return style.attributes(paragraph)
-        }
-        guard let storage = textView.textStorage else { return }
+    /// What `changeStyle` affects: the selected text, or all of it if none is selected.
+    private var chosenRange: NSRange {
         let selected = textView.selectedRange()
-        let range = selected.length > 0 ? selected : NSRange(location: 0, length: storage.length)
-        let typing = changed(textView.typingAttributes)
+        return selected.length > 0 ? selected : NSRange(location: 0, length: textView.textStorage?.length ?? 0)
+    }
+
+    private func changed(
+        _ attributes: [NSAttributedString.Key: Any], _ change: (inout TextContent.Style) -> Void
+    ) -> [NSAttributedString.Key: Any] {
+        var style = TextContent.Style(attributes)
+        change(&style)
+        return style.attributes(paragraph)
+    }
+
+    /// Shows the chosen text in a font, without an undo step. Nil shows its own fonts again.
+    func tryFont(_ family: String?) {
+        guard let storage = textView.textStorage, family != nil || untried != nil else { return }
+        let old = untried ?? (NSAttributedString(attributedString: storage), textView.typingAttributes, nil)
+        untried = (old.text, old.typing, family)
+        guard old.text.length == storage.length else { return }
+        let range = chosenRange
+        func style(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+            guard let family else { return attributes }
+            return changed(attributes) { $0.setFamily(family) }
+        }
+        storage.beginEditing()
+        old.text.enumerateAttributes(in: range) { attributes, range, _ in
+            storage.setAttributes(style(attributes), range: range)
+        }
+        storage.endEditing()
+        textView.typingAttributes = style(old.typing)
+        updateLayout()
+        onChange?()
+    }
+
+    /// Keeps the font as a single undo step, or goes back to the text's own.
+    func finishTryingFont(keeps: Bool) {
+        guard let family = untried?.family else {
+            untried = nil
+            return
+        }
+        tryFont(nil)
+        untried = nil
+        if keeps { changeStyle { $0.setFamily(family) } }
+    }
+
+    func changeStyle(_ change: (inout TextContent.Style) -> Void) {
+        guard let storage = textView.textStorage else { return }
+        let range = chosenRange
+        let typing = changed(textView.typingAttributes, change)
         if range.length > 0, textView.shouldChangeText(in: range, replacementString: nil) {
             storage.beginEditing()
             storage.enumerateAttributes(in: range) { attributes, range, _ in
-                storage.setAttributes(changed(attributes), range: range)
+                storage.setAttributes(changed(attributes, change), range: range)
             }
             storage.endEditing()
             textView.didChangeText()

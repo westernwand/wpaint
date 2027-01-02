@@ -6,6 +6,7 @@ import PaintCore
 import SwiftUI
 
 /// The look of the active text layer, or of the text that is selected in its text box.
+/// Part of `OptionsBar`. Its other settings are in `TextEffects`.
 struct TextInspector: View {
     /// What the inspector shows.
     struct Contents: Equatable {
@@ -22,101 +23,114 @@ struct TextInspector: View {
     private var text: TextContent { contents.text }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Text").font(.headline)
+        HStack(spacing: 10) {
             Group {
+                ColorPicker("Color", selection: Binding(
+                    get: { Color(nsColor: contents.style.color.color) },
+                    set: { color in tools.changeTextStyle("Text Color") { $0.color = Pixel(NSColor(color)) } }))
+                    .accessibilityLabel("Text color")
+                    .fixedSize()
                 font
-                Divider()
-                paragraph
-                Divider()
-                outline
-                shadow
+                NumberField(title: "Size", value: contents.style.fontSize, range: 1...1000, width: 44, tools: tools) { size in
+                    tools.changeTextStyle("Font Size") { $0.fontSize = size }
+                }
+                alignment
+                NumberField(
+                    title: "Line spacing", label: "Spacing", value: text.lineSpacing, range: 0.5...3, step: 0.1,
+                    width: 34, tools: tools) { spacing in
+                    tools.changeText("Line Spacing") { $0.lineSpacing = spacing }
+                }
             }
             .disabled(contents.isLocked)
         }
     }
 
-    // MARK: Letters
-
     @ViewBuilder private var font: some View {
         let chosen = FontChoice(contents.style)
-        Picker("Font", selection: Binding(
-            get: { chosen.family }, set: { family in changeStyle("Font") { $0.setFamily(family) } })) {
-            if !FontChoice.families.contains(chosen.family) { Text(chosen.family).tag(chosen.family) }
-            ForEach(FontChoice.families, id: \.self) { Text($0).tag($0) }
+        // Fixed widths, so that nothing moves while fonts are tried out.
+        FontButton(family: chosen.family, tools: tools).frame(width: 130, height: 20)
+        Picker("Font style", selection: Binding(
+            get: { contents.style.fontName },
+            set: { name in tools.changeTextStyle("Font") { $0.fontName = name } })) {
+            ForEach(chosen.faces, id: \.name) { Text($0.title).tag($0.name) }
         }
         .labelsHidden()
-        .accessibilityLabel("Font")
-        if !chosen.faces.isEmpty {
-            Picker("Font style", selection: Binding(
-                get: { contents.style.fontName }, set: { name in changeStyle("Font") { $0.fontName = name } })) {
-                ForEach(chosen.faces, id: \.name) { Text($0.title).tag($0.name) }
-            }
-            .labelsHidden()
-            .accessibilityLabel("Font style")
-        }
-        number("Size", contents.style.fontSize, in: 1...1000) { size in
-            changeStyle("Font Size") { $0.fontSize = size }
-        }
-        color("Text color", contents.style.color) { color in changeStyle("Text Color") { $0.color = color } }
+        .frame(width: 100)
+        .disabled(chosen.faces.isEmpty)
     }
 
-    // MARK: Lines
-
-    @ViewBuilder private var paragraph: some View {
+    private var alignment: some View {
         Picker("Alignment", selection: Binding(
-            get: { text.alignment }, set: { alignment in change("Alignment") { $0.alignment = alignment } })) {
+            get: { text.alignment },
+            set: { alignment in tools.changeText("Alignment") { $0.alignment = alignment } })) {
             Text("Automatic").tag(TextContent.Alignment.natural)
             Text("Left").tag(TextContent.Alignment.left)
             Text("Center").tag(TextContent.Alignment.center)
             Text("Right").tag(TextContent.Alignment.right)
             Text("Justified").tag(TextContent.Alignment.justified)
         }
-        .help("Automatic goes by the language of the text")
-        slider("Line spacing", text.lineSpacing, in: 0.5...3, step: 0.1, digits: 1) { spacing in
-            change("Line Spacing") { $0.lineSpacing = spacing }
+        .labelsHidden()
+        .frame(width: 100)
+        .help("Alignment. Automatic goes by the language of the text.")
+    }
+}
+
+/// The text's other settings, in the bar's second row.
+struct TextEffects: View {
+    let contents: TextInspector.Contents
+    let tools: ToolController
+
+    private var text: TextContent { contents.text }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            paragraph
+            Divider().frame(height: 18)
+            outline
+            Divider().frame(height: 18)
+            shadow
         }
-        Toggle("Wrap lines", isOn: Binding(
-            get: { text.boxWidth != nil }, set: { wraps in
-                let width = tools.textWidth
-                change("Wrap Lines") { $0.boxWidth = wraps ? width : nil }
-            }))
-        if let width = text.boxWidth {
-            number("Box width", width, in: 1...30_000) { width in change("Box Width") { $0.boxWidth = width } }
-        }
-        Toggle("Smooth edges", isOn: Binding(
-            get: { text.isSmooth }, set: { isSmooth in change("Smooth Edges") { $0.isSmooth = isSmooth } }))
+        .disabled(contents.isLocked)
     }
 
-    // MARK: Outline and shadow
+    @ViewBuilder private var paragraph: some View {
+        toggle("Wrap lines", text.boxWidth != nil) { wraps in
+            let width = tools.textWidth
+            change("Wrap Lines") { $0.boxWidth = wraps ? width : nil }
+        }
+        if let width = text.boxWidth {
+            number("Box width", label: "", width, in: 1...30_000) { width in
+                change("Box Width") { $0.boxWidth = width }
+            }
+        }
+        toggle("Smooth edges", text.isSmooth) { isSmooth in change("Smooth Edges") { $0.isSmooth = isSmooth } }
+    }
 
     @ViewBuilder private var outline: some View {
-        Toggle("Outline", isOn: Binding(
-            get: { text.outline != nil }, set: { isOn in
-                let color = tools.settings.background
-                change("Outline") { $0.outline = isOn ? .init(color: color, width: 2) : nil }
-            }))
+        toggle("Outline", text.outline != nil) { isOn in
+            let color = tools.settings.background
+            change("Outline") { $0.outline = isOn ? .init(color: color, width: 2) : nil }
+        }
         if let outline = text.outline {
             color("Outline color", outline.color) { color in change("Outline") { $0.outline?.color = color } }
-            slider("Outline width", outline.width, in: 0.5...20, step: 0.5, digits: 1) { width in
+            number("Outline width", label: "", outline.width, in: 0.5...20, step: 0.5) { width in
                 change("Outline") { $0.outline?.width = width }
             }
         }
     }
 
     @ViewBuilder private var shadow: some View {
-        Toggle("Shadow", isOn: Binding(
-            get: { text.shadow != nil }, set: { isOn in
-                change("Shadow") {
-                    $0.shadow = isOn
-                        ? .init(color: Pixel(red: 0, green: 0, blue: 0, alpha: 128), x: 3, y: 3, blur: 3) : nil
-                }
-            }))
+        toggle("Shadow", text.shadow != nil) { isOn in
+            change("Shadow") {
+                $0.shadow = isOn
+                    ? .init(color: Pixel(red: 0, green: 0, blue: 0, alpha: 128), x: 3, y: 3, blur: 3) : nil
+            }
+        }
         if let shadow = text.shadow {
             color("Shadow color", shadow.color) { color in change("Shadow") { $0.shadow?.color = color } }
-            slider("Shadow right", shadow.x, in: -30...30, step: 1) { x in change("Shadow") { $0.shadow?.x = x } }
-            slider("Shadow down", shadow.y, in: -30...30, step: 1) { y in change("Shadow") { $0.shadow?.y = y } }
-            slider("Shadow blur", shadow.blur, in: 0...30, step: 1) { blur in
+            number("Shadow right", label: "X", shadow.x, in: -30...30) { x in change("Shadow") { $0.shadow?.x = x } }
+            number("Shadow down", label: "Y", shadow.y, in: -30...30) { y in change("Shadow") { $0.shadow?.y = y } }
+            number("Shadow blur", label: "Blur", shadow.blur, in: 0...30) { blur in
                 change("Shadow") { $0.shadow?.blur = blur }
             }
         }
@@ -126,46 +140,50 @@ struct TextInspector: View {
 
     private func change(_ name: String, _ body: (inout TextContent) -> Void) { tools.changeText(name, body) }
 
-    private func changeStyle(_ name: String, _ body: (inout TextContent.Style) -> Void) {
-        tools.changeTextStyle(name, body)
+    private func toggle(_ title: String, _ value: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+        Toggle(title, isOn: Binding(get: { value }, set: { set($0) })).fixedSize()
     }
 
     private func color(_ title: String, _ value: Pixel, _ set: @escaping (Pixel) -> Void) -> some View {
         ColorPicker(title, selection: Binding(
             get: { Color(nsColor: value.color) }, set: { set(Pixel(NSColor($0))) }))
+            .labelsHidden()
+            .help(title)
     }
 
     private func number(
-        _ title: String, _ value: Double, in range: ClosedRange<Double>, _ set: @escaping (Double) -> Void
+        _ title: String, label: String? = nil, _ value: Double, in range: ClosedRange<Double>, step: Double = 1,
+        _ set: @escaping (Double) -> Void
     ) -> some View {
+        NumberField(title: title, label: label, value: value, range: range, step: step, width: 38, tools: tools, set: set)
+    }
+}
+
+/// A number to type, or to change in steps.
+private struct NumberField: View {
+    let title: String
+    /// What is shown instead of the title, if it's too long.
+    var label: String?
+    let value: Double
+    let range: ClosedRange<Double>
+    var step = 1.0
+    var width: CGFloat = 50
+    let tools: ToolController
+    let set: (Double) -> Void
+
+    var body: some View {
         let binding = Binding(
             get: { value }, set: { set(min(max($0, range.lowerBound), range.upperBound)) })
-        return HStack(spacing: 4) {
-            Text(title)
+        HStack(spacing: 4) {
+            if label != "" { Text(label ?? title).fixedSize() }
             TextField(title, value: binding, format: .number.precision(.fractionLength(0...1)).grouping(.never))
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
+                .frame(width: width)
                 .onSubmit { tools.onTextOptionEntered?() }
-            Stepper(title, value: binding, in: range).labelsHidden()
+            Stepper(title, value: binding, in: range, step: step).labelsHidden()
         }
-    }
-
-    private func slider(
-        _ title: String, _ value: Double, in range: ClosedRange<Double>, step: Double, digits: Int = 0,
-        _ set: @escaping (Double) -> Void
-    ) -> some View {
-        let shown = value.formatted(.number.precision(.fractionLength(digits)))
-        return VStack(alignment: .leading, spacing: 2) {
-            Text("\(title): \(shown)")
-            // Rounds by itself, because a slider with steps shows a mark for each.
-            Slider(
-                value: Binding(
-                    get: { min(max(value, range.lowerBound), range.upperBound) },
-                    set: { set(($0 / step).rounded() * step) }),
-                in: range)
-                .accessibilityLabel(title)
-                .accessibilityValue(shown)
-        }
+        .help(title)
     }
 }
 

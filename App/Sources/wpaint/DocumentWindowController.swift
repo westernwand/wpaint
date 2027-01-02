@@ -30,29 +30,47 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSM
             width: min(
                 max(image.width + 40 + ToolPalette.width, 704) + LayersPanel.width,
                 screen.width * 0.85),
-            height: min(max(image.height + 40, 500), screen.height * 0.8))
+            height: min(max(image.height + 40, 500) + OptionsBar.height, screen.height * 0.8))
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
-        let palette = NSHostingView(rootView: ToolPalette(settings: settings, tools: canvas.tools))
+        let palette = NSHostingView(rootView: ToolPalette(settings: settings))
         palette.sizingOptions = []
+        let bar = NSHostingView(rootView: OptionsBar(settings: settings, tools: canvas.tools))
+        // It decides its own height, but never the window's width.
+        bar.sizingOptions = .intrinsicContentSize
+        bar.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        bar.setContentHuggingPriority(.init(1), for: .horizontal)
+        bar.setContentHuggingPriority(.required, for: .vertical)
         // A stack view closes the gap when the layers panel is hidden.
-        let content = NSStackView(views: [palette, scrollView, layersPanel])
-        content.spacing = 0
-        content.distribution = .fill
+        let main = NSStackView(views: [palette, scrollView, layersPanel])
+        main.spacing = 0
+        main.distribution = .fill
+        let content = NSView()
+        for part in [main, bar] {
+            part.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(part)
+        }
         scrollView.setContentHuggingPriority(.init(1), for: .horizontal)
         NSLayoutConstraint.activate([
-            layersPanel.topAnchor.constraint(equalTo: content.topAnchor),
-            layersPanel.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            bar.topAnchor.constraint(equalTo: content.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            main.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            main.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            main.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            main.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            layersPanel.topAnchor.constraint(equalTo: main.topAnchor),
+            layersPanel.bottomAnchor.constraint(equalTo: main.bottomAnchor),
             layersPanel.widthAnchor.constraint(equalToConstant: LayersPanel.width),
-            palette.topAnchor.constraint(equalTo: content.topAnchor),
-            palette.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            palette.topAnchor.constraint(equalTo: main.topAnchor),
+            palette.bottomAnchor.constraint(equalTo: main.bottomAnchor),
             palette.widthAnchor.constraint(equalToConstant: ToolPalette.width),
-            scrollView.topAnchor.constraint(equalTo: content.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            scrollView.topAnchor.constraint(equalTo: main.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: main.bottomAnchor),
         ])
         window.contentView = content
-        window.contentMinSize = NSSize(width: 624, height: 300)
+        window.contentMinSize = NSSize(width: 700, height: 440)
         window.tabbingMode = .automatic
         // The same colours as the image. Drawing in the screen's own, deeper format is much
         // slower, and has nothing to add.

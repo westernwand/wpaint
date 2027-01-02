@@ -316,13 +316,24 @@ struct ReleaseCheckTests {
             if i == 0 { typing.controller.canvas.tools.finishPending() }
         }
         typing.controller.scrollView.setZoom(2)
-        var styled = TextInspector.Contents(text: TextContent("Text"), style: .init(), isLocked: false)
-        styled.text.boxWidth = 120
-        styled.text.outline = .init(color: blue, width: 2)
-        styled.text.shadow = .init(color: .black, x: 3, y: 3, blur: 3)
+        // Finished text with every effect.
+        var styled = TextContent("Text", .init(fontSize: 60))
+        styled.boxWidth = 150
+        styled.outline = .init(color: blue, width: 2)
+        styled.shadow = .init(color: .black, x: 3, y: 3, blur: 3)
+        var contents = PaintDocument(size: PixelSize(width: 300, height: 200))
+        contents.add(Layer(name: "Text", text: styled, at: PixelPoint(x: 30, y: 30)))
+        let finished = Setup(contents, tool: .text)
+        // The smallest window, and Free Transform.
+        let narrow = Setup(contents, tool: .text)
+        narrow.controller.window?.setContentSize(NSSize(width: 700, height: 440))
+        let turning = Setup(tool: .selection)
+        turning.controller.freeTransform(nil)
+        #expect(turning.canvas.tools.status.isTransforming)
         let windows: [(String, NSWindow)] = [
-            ("text-inspector", host(TextInspector(contents: styled, tools: setup.canvas.tools)
-                .padding(10).frame(width: ToolPalette.width).controlSize(.small))),
+            ("effects", try #require(finished.controller.window)), ("narrow", try #require(narrow.controller.window)),
+            ("transform", try #require(turning.controller.window)),
+            ("fonts", NSWindow(contentViewController: FontPicker(current: "Helvetica", tools: setup.canvas.tools))),
             ("window", window), ("typing", try #require(typing.controller.window)), ("new", host(newImage)),
             ("image-size", host(ResizeDialog(model: .init(kind: .image, original: small)) { _ in })),
             ("canvas-size", host(ResizeDialog(model: .init(kind: .canvas, original: small)) { _ in })),
@@ -446,7 +457,7 @@ struct ReleaseCheckTests {
     // MARK: 19, VoiceOver
 
     @Test func everyToolIsNamedForVoiceOver() {
-        let setup = Setup()
+        let setup = Setup(tool: .rectangle)
         // SwiftUI only describes its views when something like VoiceOver is running.
         _ = NSApp.perform(
             NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
@@ -463,11 +474,24 @@ struct ReleaseCheckTests {
             for child in ask("accessibilityChildren") as? [Any] ?? [] { visit(child, depth + 1) }
         }
         visit(setup.controller.window!.contentView!, 0)
+        #expect(labels.contains("Width") && labels.contains("Style"))
         for tool in Tool.allCases { #expect(labels.contains(tool.name), "\(tool.name)") }
         for name in [
             "Drawing color", "Background color", "Swap colors", "Canvas", "Layers", "Blend mode", "Opacity",
             "Lock transparency", "New Layer", "Merge Down", "Delete Layer",
         ] { #expect(labels.contains(name), "\(name)") }
+
+        // The bar has other controls for text.
+        var contents = PaintDocument(size: small)
+        contents.add(Layer(name: "Text", text: TextContent("Text"), at: PixelPoint(x: 1, y: 1)))
+        let text = Setup(contents, tool: .text)
+        text.controller.window!.layoutIfNeeded()
+        RunLoop.main.run(until: .now + 0.2)
+        labels = []
+        visit(text.controller.window!.contentView!, 0)
+        for name in ["Text color", "Font", "Font style", "Size", "Alignment", "Line spacing", "Wrap lines", "Outline", "Shadow"] {
+            #expect(labels.contains(name), "\(name)")
+        }
     }
 
     // MARK: 23, the copy for crashes

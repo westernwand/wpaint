@@ -65,8 +65,10 @@ Everything must build and test with the Command Line Tools alone (Swift 6.4, mac
 - Text must not move when its box closes. The text box uses TextKit 1, which lets `TextEditor` put each line where Core Text will draw it. Left alone, neither TextKit version matches. `LanguageTests` checks this in many scripts, and with emoji.
 - Drawing, erasing, cutting and moving a selection beep on a text layer, until Layer > Rasterize Layer. Pasting there makes a new layer.
 - Free Transform stretches a text layer's pixels while dragging, and draws the text again at the end.
-- The text inspector is in the tool strip while a text layer is active. While typing, it changes the selected letters, or all of them if none are selected. Quick changes of the same kind join into one undo step.
+- The left strip only has the tools. The colors and the chosen tool's options are in the bar across the top (`OptionsBar`), which is always there. It has a second row with the Text tool, whether or not there is text, so the image only moves when the tool changes.
+- With the Text tool, the bar shows everything about the active text layer's look, without popups other than the font list. While typing, it changes the selected letters, or all of them if none are selected. Quick changes of the same kind join into one undo step.
 - The text box can't show outlines, shadows or hard edges. They appear when the text is finished.
+- The font list (`FontPicker`) shows fonts on the text as you move through it. Return or a click keeps one as a single undo step, Escape goes back, and clicking elsewhere keeps what is shown.
 - Ask before anything replaces a missing font.
 - Lock Transparency affects painting and erasing. Moving, transforming, pasting and merging still work.
 - Image-wide changes include hidden and locked layers. Making the canvas smaller keeps what is outside it, and cropping discards it.

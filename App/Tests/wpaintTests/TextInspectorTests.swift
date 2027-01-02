@@ -187,6 +187,163 @@ struct TextInspectorTests {
         }
     }
 
+    private func picker(_ setup: Setup, _ defaults: UserDefaults) -> FontPicker {
+        let picker = FontPicker(current: "Helvetica", tools: setup.tools, defaults: defaults)
+        picker.loadViewIfNeeded()
+        return picker
+    }
+
+    private func press(_ command: Selector, in picker: FontPicker) {
+        #expect(picker.control(picker.searchField, textView: NSTextView(), doCommandBy: command))
+    }
+
+    private func search(_ text: String, in picker: FontPicker) {
+        picker.searchField.stringValue = text
+        picker.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+    }
+
+    @Test func searchingFindsFonts() {
+        withDefaults { defaults in
+            let picker = picker(Setup(), defaults)
+            #expect(picker.rows == FontChoice.families.map { .font($0) })
+            #expect(picker.rows[picker.table.selectedRow] == .font("Helvetica"))
+            search("new times", in: picker)
+            #expect(picker.rows.contains(.font("Times New Roman")) && picker.table.selectedRow == 0)
+            search("MENLO", in: picker)
+            #expect(picker.rows.first == .font("Menlo"))
+            search("no such font", in: picker)
+            #expect(picker.rows.isEmpty && picker.table.selectedRow == -1)
+        }
+        for family in FontChoice.families { _ = FontChoice.sample(of: family) }
+        #expect(FontChoice.sample(of: "Menlo").familyName == "Menlo")
+        #expect(FontChoice.sample(of: "Webdings").familyName != "Webdings", "its name would be unreadable")
+    }
+
+    @Test(arguments: [false, true])
+    func tryingFontsIsOneStep(whileTyping: Bool) throws {
+        try withDefaults { defaults in
+            let setup = Setup()
+            if whileTyping { setup.click(60, 60) }
+            let before = setup.document.contents, style = setup.settings.textStyle
+            @MainActor func family() -> String? { setup.shown.map { FontChoice($0.style).family } }
+
+            // Escape puts everything back, however long it took.
+            var picker = picker(setup, defaults)
+            for _ in 1...3 { press(#selector(NSResponder.moveDown), in: picker) }
+            let third = try #require(picker.rows[picker.table.selectedRow].family)
+            #expect(family() == third && third != "Helvetica")
+            RunLoop.main.run(until: .now + 1)
+            press(#selector(NSResponder.moveUp), in: picker)
+            #expect(family() != third)
+            press(#selector(NSResponder.cancelOperation), in: picker)
+            #expect(family() == "Helvetica" && setup.settings.textStyle == style)
+            #expect(setup.document.contents == before && setup.document.undoManager?.canUndo != true)
+            #expect(RecentFonts.load(from: defaults) == [])
+
+            // Searching goes back to the text's own font, and Return keeps the first result.
+            picker = self.picker(setup, defaults)
+            press(#selector(NSResponder.moveDown), in: picker)
+            search("Menlo", in: picker)
+            #expect(family() == "Helvetica")
+            press(#selector(NSResponder.insertNewline), in: picker)
+            #expect(family() == "Menlo" && RecentFonts.load(from: defaults) == ["Menlo"])
+            picker.finish(keeps: false)
+            #expect(family() == "Menlo", "it was finished already")
+            #expect(self.picker(setup, defaults).rows.prefix(3) == [.title("Recent"), .font("Menlo"), .title("All Fonts")])
+            setup.tools.finishPending()
+            #expect(setup.text?.runs[0].style.fontName.hasPrefix("Menlo") == true)
+            setup.undo()
+            #expect(setup.text?.runs[0].style.fontName == "Helvetica" && setup.document.undoManager?.canUndo != true)
+        }
+    }
+
+    @Test func tryingFontsOnlyAffectsTheSelectedLetters() throws {
+        try withDefaults { defaults in
+            let setup = Setup()
+            setup.click(60, 60)
+            let typing = try #require(setup.tools.textEditor?.textView)
+            typing.setSelectedRange(NSRange(location: 6, length: 5))
+            let picker = picker(setup, defaults)
+            search("Menlo", in: picker)
+            press(#selector(NSResponder.insertNewline), in: picker)
+            #expect(typing.selectedRange() == NSRange(location: 6, length: 5))
+            setup.tools.finishPending()
+            #expect(setup.text?.runs.map(\.text) == ["Hello ", "there"])
+            #expect(setup.text?.runs.map { FontChoice($0.style).family } == ["Helvetica", "Menlo"])
+        }
+    }
+
+    /// Opens the real list from the button, in a window that can't be seen.
+    @Test func theFontButtonOpensTheList() throws {
+        let setup = Setup()
+        let window = try #require(setup.controller.window)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: .now + 0.3)
+        func buttons(_ view: NSView) -> [NSButton] {
+            ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons)
+        }
+        let button = try #require(buttons(window.contentView!).first { $0.target is FontButton.Coordinator })
+        let coordinator = try #require(button.target as? FontButton.Coordinator)
+        #expect(button.title == "Helvetica")
+        // A simulated click would stop the run loop that the tests themselves run in.
+        #expect(button.isEnabled && button.action == #selector(FontButton.Coordinator.open))
+        coordinator.open(button)
+        let popover = try #require(coordinator.popover)
+        popover.contentViewController?.view.window?.alphaValue = 0
+        let picker = try #require(popover.contentViewController as? FontPicker)
+        RunLoop.main.run(until: .now + 0.5)
+        #expect(popover.isShown && picker.searchField.currentEditor() != nil)
+        let visible = picker.table.rows(in: picker.table.visibleRect)
+        #expect(visible.contains(picker.table.selectedRow), "the current font is in view")
+        press(#selector(NSResponder.moveDown), in: picker)
+        RunLoop.main.run(until: .now + 0.2)
+        #expect(popover.isShown && button.title != "Helvetica", "it stays open while trying fonts")
+        press(#selector(NSResponder.cancelOperation), in: picker)
+        RunLoop.main.run(until: .now + 0.5)
+        #expect(coordinator.popover == nil && button.title == "Helvetica")
+    }
+
+    @Test func savingKeepsAFontThatIsBeingTried() throws {
+        try withDefaults { defaults in
+            let setup = Setup()
+            let picker = picker(setup, defaults)
+            press(#selector(NSResponder.moveDown), in: picker)
+            let font = setup.shown?.style.fontName
+            setup.document.willPerformCommand?()
+            press(#selector(NSResponder.cancelOperation), in: picker)
+            #expect(setup.text?.runs[0].style.fontName == font)
+            setup.undo()
+            #expect(setup.text?.runs[0].style.fontName == "Helvetica")
+        }
+    }
+
+    // MARK: Bar
+
+    @Test func theImageOnlyMovesWhenTheToolChanges() throws {
+        let setup = Setup()
+        let window = try #require(setup.controller.window), width = window.frame.width
+        func height() -> CGFloat {
+            RunLoop.main.run(until: .now + 0.1)
+            window.layoutIfNeeded()
+            return setup.controller.scrollView.frame.height
+        }
+        let withText = height()
+        setup.tools.changeText("Shadow") { $0.shadow = .init(color: blue, x: 1, y: 1, blur: 0) }
+        setup.tools.changeText("Outline") { $0.outline = .init(color: blue, width: 1) }
+        #expect(height() == withText)
+        setup.click(60, 60)
+        #expect(height() == withText, "while typing")
+        setup.tools.finishPending()
+        setup.controller.layers.activate(setup.document.contents.layers[0].id)
+        #expect(height() == withText, "without text")
+        setup.settings.tool = .brush
+        #expect(height() == withText + OptionsBar.secondHeight + 4)
+        #expect(window.frame.width == width)
+    }
+
     @Test func missingFontsAreAskedAboutOnce() {
         let setup = Setup(TextContent("Hello", .init(fontName: "NoSuchFont-Bold", fontSize: 24)))
         let before = setup.document.contents
@@ -218,7 +375,7 @@ struct TextInspectorTests {
             (view as? NSColorWell).map { [$0] } ?? view.subviews.flatMap(wells)
         }
         let content = try #require(window.contentView)
-        #expect(wells(content).count == 4, "drawing, background, text and shadow")
+        #expect(wells(content).count == 2, "text and shadow")
         #expect(!content.hasActiveColorWell)
         let typing = try #require(setup.tools.textEditor?.textView)
         typing.selectAll(nil)

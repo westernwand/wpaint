@@ -18,4 +18,13 @@ case "$developer_dir" in
     ;;
 esac
 
-exec swift test "$@"
+# If something in a test ends the whole process, `swift test` can still report success.
+# So this also fails when the summary at the end is missing.
+{ swift test "$@" 2>&1 || echo "swift test failed"; } | awk '
+  $0 == "swift test failed" { failed = 1; next }
+  { print; fflush() }
+  /Test run with .* passed/ { passed = 1 }
+  END {
+    if (!failed && !passed) print "error: the tests stopped before the end"
+    exit failed || !passed
+  }'

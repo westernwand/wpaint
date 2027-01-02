@@ -103,6 +103,8 @@ final class ToolController {
         }
     }
     private var adjustmentTimer: Timer?
+    /// The text as it was before `tryFont`, and the style for new text.
+    private var untried: (text: TextContent, style: TextContent.Style)?
     private var preview: Preview?
     /// The last text layer that `selectionLayer` turned into pixels.
     private var textPixels: (text: Layer, canvas: PixelSize, pixels: Layer)?
@@ -528,6 +530,41 @@ final class ToolController {
         adjustmentTimer = timer
     }
 
+    /// Shows the active text in a font, which only counts once `finishTryingFont` keeps it.
+    /// Nil shows the text's own fonts again.
+    func tryFont(_ family: String?) {
+        if let textEditor { return textEditor.tryFont(family) }
+        let layer = document.contents.activeLayer
+        if untried == nil {
+            guard family != nil, let text = layer.text, !layer.isLocked else { return }
+            finishPending()
+            selection = nil
+            document.beginStep("Font")
+            pending = .adjust(layer.id, name: "Font")
+            untried = (text, settings.textStyle)
+        }
+        guard var (text, style) = untried else { return }
+        if let family {
+            for i in text.runs.indices { text.runs[i].style.setFamily(family) }
+            style = text.runs.last?.style ?? style
+        }
+        document.updateLayer(layer.id) { $0.setText(text) }
+        settings.textStyle = style
+        refreshTextStatus()
+    }
+
+    func finishTryingFont(keeps: Bool) {
+        if let textEditor { return textEditor.finishTryingFont(keeps: keeps) }
+        // Something else may have kept it already, such as saving.
+        guard let untried else { return }
+        if keeps { return finishAdjusting() }
+        self.untried = nil
+        settings.textStyle = untried.style
+        pending = nil
+        document.cancelStep()
+        refreshTextStatus()
+    }
+
     /// The inspector's change that can still go on, for the Undo menu.
     var adjustmentName: String? {
         if case .adjust(_, let name) = pending { name } else { nil }
@@ -538,6 +575,7 @@ final class ToolController {
         guard adjustmentName != nil else { return }
         adjustmentTimer?.invalidate()
         adjustmentTimer = nil
+        untried = nil
         pending = nil
         document.endStep()
     }
@@ -956,7 +994,7 @@ final class ToolController {
     }
 }
 
-/// What the palette needs to know about a canvas's tools.
+/// What the options bar needs to know about a canvas's tools.
 @Observable
 final class ToolStatus {
     fileprivate(set) var isTransforming = false
